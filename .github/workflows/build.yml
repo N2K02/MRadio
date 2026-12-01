@@ -220,6 +220,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish signed APK to private MRadio Releases
+        if: github.event_name != 'pull_request' || github.head_ref != 'experimental-dependabot-validation'
         # Private releases are visible to repository collaborators only.
         env:
           GH_TOKEN: ${{ github.token }}
