@@ -61,8 +61,8 @@ android {
 
 dependencies {
     // Off by default until the private package and CI read-only credentials are ready.
-    implementation("dev.n2k02:updater:0.1.39") // Live updater controller and UI
-    implementation("dev.n2k02:theme:0.1.15") // Live Material 3 Expressive theme
+    implementation("dev.n2k02:updater:0.1.45") // Live updater controller and UI
+    implementation("dev.n2k02:theme:0.1.18") // Live Material 3 Expressive theme
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha01")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -76,7 +76,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303") // real JSON implementation for JVM migration tests
+    testImplementation("org.json:json:20260814") // real JSON implementation for JVM migration tests
 
     // Station logos (memory + disk cache)
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
