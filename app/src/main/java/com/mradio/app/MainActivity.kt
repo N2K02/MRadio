@@ -43,7 +43,9 @@ class MainActivity : ComponentActivity() {
         AppLog.init(applicationContext)
         enableEdgeToEdge()
         Library.init(this)
-        receiveSharedStream(intent)
+        // A rotation or a return from Recents delivers the old link again; it was already played.
+        val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) receiveSharedStream(intent)
         // Exit pressed in the notification while the app is open.
         lifecycleScope.launch { AppExit.requests.collect { finishAndRemoveTask() } }
         setContent {
@@ -239,7 +241,7 @@ class MainActivity : ComponentActivity() {
                     connected.playbackState == androidx.media3.common.Player.STATE_IDLE &&
                     connected.mediaItemCount == 0
                 ) {
-                    val station = Library.lastPlayed?.let(Library::find)
+                    val station = Library.autoPlayStationId()?.let(Library::find)
                     if (station != null) {
                         autoPlayedThisLaunch = true
                         connected.setMediaItem(MediaItem.Builder().setMediaId(station.id).build())

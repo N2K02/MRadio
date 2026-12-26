@@ -143,24 +143,19 @@
                 android:resource="@xml/radio_widget_info" />
         </receiver>
 
-        <!-- Restore the pending one-time alarm on reboot and alarm permission changes. -->
+        <!-- Restore the alarm after a reboot, app update, time-zone change or alarm permission change. -->
         <receiver
             android:name=".RadioAlarmBootReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
         <!-- Alarm receiver is explicitly targeted; not accessible to other apps. -->
         <receiver android:name=".RadioAlarmReceiver" android:exported="false" />
-
-        <!-- Shares a downloaded update APK with Android's installer (read-only, not exported) -->
-        <provider
-            android:name=".UpdateFileProvider"
-            android:authorities="${applicationId}.updates"
-            android:exported="false"
-            android:grantUriPermissions="true" />
     </application>
 </manifest>

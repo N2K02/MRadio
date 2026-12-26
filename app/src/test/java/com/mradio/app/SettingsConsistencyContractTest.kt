@@ -9,7 +9,8 @@ class SettingsConsistencyContractTest {
         val menu = listOf(File(relative), File("../$relative")).first { it.isFile }.readText()
             .substringAfter("if (current == SettingsDestination.MAIN) {")
             .substringBefore("} else if (current == SettingsDestination.PLAYBACK)")
-        assertTrue(menu.contains("Make listening your own"))
+        // The shared header already names the page.
+        assertFalse(menu.contains("Make listening your own"))
         assertTrue(menu.contains("headlineContent = { Text(\"Playback & audio\") }"))
         assertTrue(menu.contains("headlineContent = { Text(\"About & updates\") }"))
         assertFalse(menu.contains("headlineContent = { Text(\"Logs\") }"))

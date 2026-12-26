@@ -15,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -27,10 +29,10 @@ jobs:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
   private-dependency:
-    # Run on trusted pushes or Dependabot PRs; never expose credentials to arbitrary PRs.
+    # Validate explicit private-package access on trusted pushes or manual runs only.
     permissions:
       contents: read
       packages: read

@@ -26,6 +26,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -181,7 +183,9 @@ private fun rememberPlayerUi(controller: MediaController?): PlayerUi {
                 ui.mediaId = c.currentMediaItem?.mediaId
                 ui.isPlaying = c.isPlaying
                 ui.playWhenReady = c.playWhenReady
-                ui.buffering = c.playbackState == Player.STATE_BUFFERING || (c.playWhenReady && c.playbackState == Player.STATE_IDLE && c.currentMediaItem != null)
+                ui.buffering = c.playbackState == Player.STATE_BUFFERING ||
+                    (c.playWhenReady && c.currentMediaItem != null &&
+                        (c.playbackState == Player.STATE_IDLE || c.playbackState == Player.STATE_ENDED))
                 if (c.isPlaying || !c.playWhenReady || c.playerError != null) ui.preparing = false
                 ui.failed = c.playerError != null
                 ui.title = c.mediaMetadata.title?.toString()
@@ -269,7 +273,11 @@ fun MRadioScreen(
                 discovered = it
                 if (place == Directory.MAURITIUS) Library.setDiscovered(it) else Library.remember(it)
             }
-        }.onFailure { if (discovered == null) discoverFailed = true }
+        }.onFailure {
+            // Leaving the screen or changing country cancels this; that is not a failure.
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (discovered == null) discoverFailed = true
+        }
     }
 
     // Online search in the chosen place, after a short pause in typing. Grows as Streema stations are checked.
@@ -279,6 +287,7 @@ fun MRadioScreen(
     LaunchedEffect(query, place) {
         online = null
         searchFailed = false
+        searching = false
         if (query.isBlank()) return@LaunchedEffect
         delay(450)
         searching = true
@@ -287,7 +296,11 @@ fun MRadioScreen(
                 online = it
                 Library.remember(it)
             }
-        }.onFailure { if (online == null) searchFailed = true }
+        }.onFailure {
+            // Typing on cancels the previous search; the new one keeps its own state.
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            if (online == null) searchFailed = true
+        }
         searching = false
     }
 
@@ -326,6 +339,22 @@ fun MRadioScreen(
     }
 
     val current = player.mediaId?.let { id -> Library.find(id) }
+    val recent by Library.recent.collectAsState()
+    val recentList = remember(recent, mine, hidden, player.mediaId) {
+        RecentStations.forHome(recent, mine, hidden.keys, player.mediaId)
+    }
+    // With nothing playing, the player card offers the usual station for this time of day,
+    // or else the last one. Checked again every few minutes while Home stays open.
+    val habitsEnabled by Library.habitsEnabled.collectAsState()
+    val offer by produceState<StationOffer?>(null, player.mediaId, stations, hidden, habitsEnabled) {
+        while (true) {
+            value = if (player.mediaId != null) null else
+                Library.usualStation()?.let { StationOffer(it, usual = true) }
+                    ?: Library.lastPlayed?.let(Library::find)
+                        ?.takeIf { !Library.isHidden(it) }?.let { StationOffer(it, usual = false) }
+            delay(5 * 60_000L)
+        }
+    }
     val currentBroken = current != null && current.id in broken
 
     fun playOrPause(station: Station, from: List<Station>) {
@@ -373,6 +402,10 @@ fun MRadioScreen(
     }
 
     fun togglePlayerFavourite(station: Station) {
+        if (TransientStations.isAlarm(station.id)) {
+            announce("The alarm sound isn't a station", null)
+            return
+        }
         if (station.id.startsWith("external:")) {
             val url = station.streams.firstOrNull() ?: return
             val saved = Library.favouriteForStream(url)
@@ -615,15 +648,21 @@ fun MRadioScreen(
                         ) {
                             Column(Modifier.padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (current != null) StationBadge(current, spinning = player.isPlaying, size = 60)
+                                    val shown = current ?: offer?.station
+                                    if (shown != null) StationBadge(shown, spinning = player.isPlaying, size = 60)
                                     else Box(Modifier.size(60.dp), contentAlignment = Alignment.Center) {
                                         Icon(Icons.Rounded.GraphicEq, contentDescription = null)
                                     }
                                     Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("NOW PLAYING",
+                                        Text(when {
+                                            current != null -> "NOW PLAYING"
+                                            offer?.usual == true -> "SUGGESTED FOR NOW"
+                                            offer != null -> "LAST PLAYED"
+                                            else -> "NOW PLAYING"
+                                        },
                                             color = MaterialTheme.colorScheme.primary,
                                             style = MaterialTheme.typography.labelSmall)
-                                        Text(current?.name ?: "Choose a station",
+                                        Text(shown?.name ?: "Choose a station",
                                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -632,7 +671,12 @@ fun MRadioScreen(
                                                 Spacer(Modifier.width(7.dp))
                                             }
                                             Text(
-                                                if (current == null) "Select a radio below" else statusText(current, player, currentBroken),
+                                                when {
+                                                    current != null -> statusText(current, player, currentBroken)
+                                                    offer?.usual == true -> "You often play this around now"
+                                                    offer != null -> "Tap play to continue"
+                                                    else -> "Select a radio below"
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -662,7 +706,7 @@ fun MRadioScreen(
                                         onClick = {
                                             if (current != null) {
                                                 if (player.failed) retry(current) else playOrPause(current, emptyList())
-                                            } else myList.firstOrNull()?.let { playOrPause(it, myList) }
+                                            } else (offer?.station ?: myList.firstOrNull())?.let { playOrPause(it, myList) }
                                         },
                                         modifier = Modifier.size(56.dp),
                                         enabled = controller != null,
@@ -691,12 +735,6 @@ fun MRadioScreen(
 
                 if (homeTab == RadioDestination.SEARCH) item(key = "station-controls") {
                     Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        Text(
-                            "Find stations",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                        )
                         TextField(
                                 value = query,
                                 onValueChange = { query = it },
@@ -772,6 +810,22 @@ fun MRadioScreen(
                 }
 
                 if (homeTab == RadioDestination.HOME) {
+                    if (recentList.isNotEmpty()) {
+                        header("Recently played")
+                        item(key = "recently-played") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                items(recentList, key = { "recent-" + it.id }) { station ->
+                                    RecentStationItem(station) {
+                                        focus.clearFocus()
+                                        playOrPause(station, recentList)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     header(
                         "Favourite Radios",
                         action = if (myList.size > 1) {
@@ -934,6 +988,29 @@ fun MRadioScreen(
             hidden = hidden,
             onRestore = { Library.unhide(it) },
             onDismiss = { showHidden = false },
+        )
+    }
+}
+
+/** What the Home player card offers while nothing is loaded. */
+private data class StationOffer(val station: Station, val usual: Boolean)
+
+@Composable
+private fun RecentStationItem(station: Station, onPlay: () -> Unit) {
+    Column(
+        modifier = Modifier.width(84.dp).clip(RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = "Play ${station.name}", onClick = onPlay)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        StationBadge(station, spinning = false, size = 56)
+        Text(
+            station.name,
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

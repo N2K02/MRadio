@@ -10,7 +10,6 @@ import android.os.Build
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 
@@ -20,7 +19,7 @@ import androidx.media3.session.SessionToken
  */
 class RadioWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { update(context, manager, it, null, false) }
+        ids.forEach { update(context, manager, it, null, false, false) }
         refreshFromPlayer(context)
     }
 
@@ -48,26 +47,20 @@ class RadioWidgetProvider : AppWidgetProvider() {
                                 controller.seekToNextMediaItem()
                             }
                             ACTION_TOGGLE -> {
-                                if (controller.isPlaying) controller.pause()
-                                else {
-                                    if (controller.mediaItemCount == 0) {
-                                        val station = Library.lastPlayed?.let(Library::find)
-                                            ?: Library.myStations().firstOrNull()
-                                        if (station != null) {
-                                            controller.setMediaItem(MediaItem.Builder().setMediaId(station.id).build())
-                                            controller.prepare()
-                                            controller.play()
-                                        }
-                                    } else {
-                                        if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                                if (controller.mediaItemCount == 0) {
+                                    val station = Library.lastPlayed?.let(Library::find)
+                                        ?: Library.myStations().firstOrNull()
+                                    if (station != null) {
+                                        controller.setMediaItem(MediaItem.Builder().setMediaId(station.id).build())
+                                        controller.prepare()
                                         controller.play()
                                     }
-                                }
+                                } else PlaybackToggle.toggle(controller)
                             }
                         }
                         val title = controller.currentMediaItem?.mediaId?.let { Library.find(it)?.name }
                             ?: controller.currentMediaItem?.mediaMetadata?.title?.toString()
-                        refresh(context, title, controller.isPlaying)
+                        refresh(context, title, controller.isPlaying, PlaybackToggle.isActive(controller))
                     }
                 } catch (error: Exception) {
                     Library.logPlayback("Widget playback failed: ${error.javaClass.simpleName}")
@@ -102,14 +95,18 @@ class RadioWidgetProvider : AppWidgetProvider() {
             id: Int,
             name: String?,
             playing: Boolean,
+            active: Boolean,
         ) {
             val view = RemoteViews(context.packageName, R.layout.radio_widget)
-            view.setTextViewText(R.id.widget_station, name ?: "Choose a station")
-            view.setTextViewText(R.id.widget_status, if (playing) "LIVE · Playing" else "Tap play to listen")
+            // Play starts the last station when nothing is loaded, so show which one that is.
+            val shown = name ?: Library.lastPlayed?.let(Library::find)?.name
+            view.setTextViewText(R.id.widget_station, shown ?: "Choose a station")
+            view.setTextViewText(R.id.widget_status, WidgetStatus.text(playing, active))
             view.setImageViewResource(
                 R.id.widget_toggle,
-                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (active) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
             )
+            view.setContentDescription(R.id.widget_toggle, if (active) "Pause radio" else "Play radio")
             view.setOnClickPendingIntent(R.id.widget_toggle, widgetIntent(context, ACTION_TOGGLE, 21))
             view.setOnClickPendingIntent(R.id.widget_next, widgetIntent(context, ACTION_NEXT, 22))
             val open = PendingIntent.getActivity(
@@ -120,10 +117,10 @@ class RadioWidgetProvider : AppWidgetProvider() {
             manager.updateAppWidget(id, view)
         }
 
-        fun refresh(context: Context, name: String?, playing: Boolean) {
+        fun refresh(context: Context, name: String?, playing: Boolean, active: Boolean = playing) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, RadioWidgetProvider::class.java))
-            ids.forEach { update(context, manager, it, name, playing) }
+            ids.forEach { update(context, manager, it, name, playing, active) }
         }
 
         fun refreshFromPlayer(context: Context) {
@@ -131,7 +128,7 @@ class RadioWidgetProvider : AppWidgetProvider() {
                 if (controller != null) {
                     val name = controller.currentMediaItem?.mediaId?.let { Library.find(it)?.name }
                         ?: controller.currentMediaItem?.mediaMetadata?.title?.toString()
-                    refresh(context, name, controller.isPlaying)
+                    refresh(context, name, controller.isPlaying, PlaybackToggle.isActive(controller))
                 }
             }
         }
