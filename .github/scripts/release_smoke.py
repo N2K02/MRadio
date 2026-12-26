@@ -69,14 +69,30 @@ def find(label):
     return matches[-1] if matches else None
 
 
+def center(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+    return f"{(x1 + x2) // 2} {(y1 + y2) // 2}"
+
+
+def dismiss_system_dialog():
+    """Answers "Wait" when a slow emulator's own app, never the tested one, is not responding."""
+    shown = nodes()
+    if not any((n.get("text") or "").endswith("isn't responding") for n in shown):
+        return False
+    assert_healthy("the dialog is about another app")
+    for node in shown:
+        if node.get("text") == "Wait":
+            shell(f"input tap {center(node)}")
+            time.sleep(3)
+    return True
+
+
 def wait_for(label, scroll=False):
     for attempt in range(8):
         node = find(label)
         if node is not None:
             return node
-        if any((n.get("text") or "").endswith("isn't responding") for n in nodes()):
-            assert_healthy("dialog about another app")
-            shell("input keyevent BACK")
+        if dismiss_system_dialog():
             launch(3)
         elif scroll and attempt >= 1:
             width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
@@ -94,6 +110,7 @@ def screen_text():
 def wait_for_text(contains, absent, step):
     text = ""
     for _ in range(8):
+        dismiss_system_dialog()
         text = screen_text()
         if all(c in text for c in contains) and not any(a in text for a in absent):
             return
@@ -102,8 +119,7 @@ def wait_for_text(contains, absent, step):
 
 
 def tap(label):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait_for(label, scroll=True).get("bounds")))
-    shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+    shell(f"input tap {center(wait_for(label, scroll=True))}")
     time.sleep(2)
 
 
