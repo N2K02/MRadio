@@ -100,7 +100,7 @@
       ]
     },
     {
-      "name": "An alarm without a connection plays the phone's alarm sound",
+      "name": "An alarm without a connection plays an alarm sound",
       "shell": [
         "svc wifi disable",
         "svc data disable",

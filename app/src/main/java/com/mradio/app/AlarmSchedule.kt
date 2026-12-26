@@ -43,4 +43,11 @@ internal object AlarmFallback {
     /** True when the alarm's station is still wanted but has not produced sound yet. */
     fun needed(stationUnchanged: Boolean, playWhenReady: Boolean, ready: Boolean): Boolean =
         stationUnchanged && playWhenReady && !ready
+
+    /**
+     * The sounds to try, in order. A phone can have no alarm sound set, or one that is on a
+     * removed card, so mRadio's own sound always comes last.
+     */
+    fun tones(phoneTones: List<String?>, ownTone: String): List<String> =
+        (phoneTones.filterNotNull().filter { it.isNotBlank() } + ownTone).distinct()
 }

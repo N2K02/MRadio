@@ -554,8 +554,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun playAlarmTone() {
-        val tones = listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE)
-            .mapNotNull { RingtoneManager.getDefaultUri(it)?.toString() }
+        val tones = AlarmFallback.tones(
+            phoneTones = listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE)
+                .map { RingtoneManager.getDefaultUri(it)?.toString() },
+            ownTone = "android.resource://$packageName/${R.raw.alarm_tone}",
+        )
         Library.logPlayback("Radio alarm switched to the phone's alarm sound")
         player.setMediaItem(startStation(Station(TransientStations.ALARM_TONE, "Radio alarm", tones, "alarm sound")))
         player.prepare()
