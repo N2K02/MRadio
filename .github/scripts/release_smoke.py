@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
 OUT = Path(sys.argv[4])
+HELPERS = sys.argv[5:]
 OUT.mkdir(parents=True, exist_ok=True)
 PACKAGE = CONFIG["package"]
 
@@ -68,28 +69,63 @@ def find(label):
     return matches[-1] if matches else None
 
 
+def center(node):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+    return f"{(x1 + x2) // 2} {(y1 + y2) // 2}"
+
+
+def dismiss_system_dialog():
+    """Answers "Wait" when a slow emulator's own app, never the tested one, is not responding."""
+    shown = nodes()
+    if not any((n.get("text") or "").endswith("isn't responding") for n in shown):
+        return False
+    assert_healthy("the dialog is about another app")
+    for node in shown:
+        if node.get("text") == "Wait":
+            shell(f"input tap {center(node)}")
+            time.sleep(3)
+    return True
+
+
 def wait_for(label, scroll=False):
     for attempt in range(8):
         node = find(label)
         if node is not None:
             return node
-        if scroll and attempt >= 1:
-            shell("input swipe 160 460 160 260 300")
+        if dismiss_system_dialog():
+            launch(3)
+        elif scroll and attempt >= 1:
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", shell("wm size"))[-1])
+            shell(f"input swipe {width // 2} {height * 7 // 10} {width // 2} {height * 4 // 10} 300")
         time.sleep(1.5)
     screenshot("missing")
     seen = sorted({n.get("text") for n in nodes() if n.get("text")})
     raise SystemExit(f"'{label}' is not on the screen. Visible: {seen}")
 
 
+def screen_text():
+    return " | ".join(n.get("text") for n in nodes() if n.get("text"))
+
+
+def wait_for_text(contains, absent, step):
+    text = ""
+    for _ in range(8):
+        dismiss_system_dialog()
+        text = screen_text()
+        if all(c in text for c in contains) and not any(a in text for a in absent):
+            return
+        time.sleep(1)
+    raise SystemExit(f"{step}: expected {contains}, not {absent}. Visible: {text}")
+
+
 def tap(label):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", wait_for(label, scroll=True).get("bounds")))
-    shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+    shell(f"input tap {center(wait_for(label, scroll=True))}")
     time.sleep(2)
 
 
-def launch():
+def launch(settle=8):
     shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
-    time.sleep(8)
+    time.sleep(settle)
 
 
 def install(apk, *flags):
@@ -97,6 +133,9 @@ def install(apk, *flags):
 
 
 adb("wait-for-device")
+# A slow emulator can report its own launcher as not responding and cover the app with a dialog.
+# Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
+shell("settings put global hide_error_dialogs 1")
 shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
 adb("logcat", "-c", check=False)
 
@@ -110,6 +149,8 @@ if OLD_APK != "-":
     install(NEW_APK, "-r")
 else:
     install(NEW_APK)
+for helper in HELPERS:
+    install(helper, "-g")
 for command in CONFIG.get("setup", []):
     shell(command, check=False)
 
@@ -119,10 +160,17 @@ assert_healthy("release build starts after the update")
 screenshot("01-start")
 
 for number, path in enumerate(CONFIG["pages"], start=2):
-    for label in path["tap"]:
+    for command in path.get("shell", []):
+        shell(command)
+        time.sleep(1)
+    if path.get("launch"):
+        launch(2)
+    for label in path.get("tap", []):
         tap(label)
     for label in path.get("expect", []):
         wait_for(label, scroll=True)
+    if "contains" in path or "absent" in path:
+        wait_for_text(path.get("contains", []), path.get("absent", []), path["name"])
     screenshot(f"{number:02d}-{re.sub('[^a-z0-9]+', '-', path['name'].lower())}")
     assert_healthy(path["name"])
     for _ in range(path.get("back", 0)):

@@ -44,6 +44,11 @@ class AlarmScheduleTest {
         assertEquals(AlarmRepeat.WEEKDAYS, AlarmRepeat.fromSaved("WEEKDAYS"))
     }
 
+    @Test fun thereIsAlwaysASoundToPlay() {
+        assertEquals(listOf("own"), AlarmFallback.tones(listOf(null, ""), "own"))
+        assertEquals(listOf("alarm", "own"), AlarmFallback.tones(listOf("alarm", "alarm"), "own"))
+    }
+
     @Test fun alarmSoundPlaysOnlyWhenTheStationStaysSilent() {
         assertTrue(AlarmFallback.needed(stationUnchanged = true, playWhenReady = true, ready = false))
         assertFalse(AlarmFallback.needed(stationUnchanged = true, playWhenReady = true, ready = true))

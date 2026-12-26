@@ -1,16 +1,131 @@
 {
   "package": "com.mradio.app",
-  "setup": ["pm grant com.mradio.app android.permission.POST_NOTIFICATIONS"],
+  "setup": [
+    "pm grant com.mradio.app android.permission.POST_NOTIFICATIONS"
+  ],
   "pages": [
-    {"name": "Home", "tap": ["Home"], "expect": ["Favourite Radios"]},
-    {"name": "Search", "tap": ["Search"], "expect": ["Mauritius"]},
-    {"name": "Settings", "tap": ["Settings"], "expect": ["Playback & audio"]},
-    {"name": "Playback", "tap": ["Playback & audio"], "expect": ["Learn my listening habits"], "back": 1},
-    {"name": "Alarm", "tap": ["Radio alarm"], "expect": ["Weekdays", "Set alarm"], "back": 1},
-    {"name": "Statistics", "tap": ["Listening statistics"], "expect": ["Listening time"], "back": 1},
-    {"name": "Custom stations", "tap": ["Custom stations"], "expect": ["Add station"], "back": 1},
-    {"name": "Backup", "tap": ["Backup & restore"], "expect": ["Export backup"], "back": 1},
-    {"name": "Updates", "tap": ["About & updates"], "back": 1},
-    {"name": "Play", "tap": ["Home", "Play radio"], "expect": ["NOW PLAYING"]}
+    {
+      "name": "Home",
+      "tap": [
+        "Home"
+      ],
+      "expect": [
+        "Favourite Radios"
+      ]
+    },
+    {
+      "name": "Search",
+      "tap": [
+        "Search"
+      ],
+      "expect": [
+        "Mauritius"
+      ]
+    },
+    {
+      "name": "Settings",
+      "tap": [
+        "Settings"
+      ],
+      "expect": [
+        "Playback & audio"
+      ]
+    },
+    {
+      "name": "Playback",
+      "tap": [
+        "Playback & audio"
+      ],
+      "expect": [
+        "Learn my listening habits"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Alarm",
+      "tap": [
+        "Radio alarm"
+      ],
+      "expect": [
+        "Weekdays",
+        "Set alarm"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Statistics",
+      "tap": [
+        "Listening statistics"
+      ],
+      "expect": [
+        "Listening time"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Custom stations",
+      "tap": [
+        "Custom stations"
+      ],
+      "expect": [
+        "Add station"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Backup",
+      "tap": [
+        "Backup & restore"
+      ],
+      "expect": [
+        "Export backup"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Updates",
+      "tap": [
+        "About & updates"
+      ],
+      "back": 1
+    },
+    {
+      "name": "Play",
+      "tap": [
+        "Home",
+        "Play radio"
+      ],
+      "expect": [
+        "NOW PLAYING"
+      ]
+    },
+    {
+      "name": "An alarm without a connection plays an alarm sound",
+      "shell": [
+        "svc wifi disable",
+        "svc data disable",
+        "sleep 3",
+        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm",
+        "sleep 50"
+      ],
+      "launch": true,
+      "tap": [
+        "Home"
+      ],
+      "contains": [
+        "NOW PLAYING",
+        "Radio alarm",
+        "Live"
+      ]
+    },
+    {
+      "name": "The radio comes back with the connection",
+      "shell": [
+        "svc wifi enable",
+        "svc data enable",
+        "sleep 8"
+      ],
+      "launch": true
+    }
   ]
 }
