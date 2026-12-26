@@ -7,7 +7,6 @@ import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -28,25 +27,18 @@ class RadioQuickTileService : TileService() {
     override fun onClick() {
         super.onClick()
         withController { controller ->
-            if (controller.isPlaying) {
-                controller.pause()
-            } else {
-                if (controller.mediaItemCount == 0) {
-                    val station = Library.lastPlayed?.let(Library::find)
-                        ?: Library.myStations().firstOrNull()
-                    if (station != null) {
-                        controller.setMediaItem(MediaItem.Builder().setMediaId(station.id).build())
-                        controller.prepare()
-                        controller.play()
-                    } else {
-                        launchApp()
-                    }
-                } else {
-                    if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+            if (controller.mediaItemCount == 0) {
+                val station = Library.lastPlayed?.let(Library::find)
+                    ?: Library.myStations().firstOrNull()
+                if (station != null) {
+                    controller.setMediaItem(MediaItem.Builder().setMediaId(station.id).build())
+                    controller.prepare()
                     controller.play()
+                } else {
+                    launchApp()
                 }
-            }
-            render(controller.isPlaying)
+            } else PlaybackToggle.toggle(controller)
+            render(PlaybackToggle.isActive(controller))
         }
     }
 
@@ -65,7 +57,7 @@ class RadioQuickTileService : TileService() {
     }
 
     private fun refreshPlaybackState() {
-        withController { render(it.isPlaying) }
+        withController { render(PlaybackToggle.isActive(it)) }
     }
 
     private fun render(playing: Boolean) {

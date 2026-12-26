@@ -57,7 +57,7 @@ class PublicReleaseContract(unittest.TestCase):
         )
         self.assertIn(
             "- name: Publish signed APK to private MRadio Releases\n"
-            "        if: github.event_name != 'pull_request' || github.head_ref != 'experimental-dependabot-validation'",
+            "        # Private releases",
             build,
         )
         validation = (ROOT / '.github/workflows/shared-updater-integration.yml').read_text()

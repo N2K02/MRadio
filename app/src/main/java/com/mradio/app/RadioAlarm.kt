@@ -5,24 +5,35 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/** The alarm that will ring next. */
+internal data class ScheduledAlarm(
+    val at: Long, val stationId: String, val hour: Int, val minute: Int, val repeat: AlarmRepeat,
+)
 
 /**
- * One-time radio wake-up alarm. AlarmClockInfo exposes the upcoming alarm to Android and
+ * Radio wake-up alarm, once or repeating. AlarmClockInfo exposes the upcoming alarm to Android and
  * requires exact-alarm access on devices that enforce the special permission.
  */
-object RadioAlarm {
+internal object RadioAlarm {
     private const val PREFS = "mradio_alarm"
     const val ACTION_PLAY_ALARM = "com.mradio.app.PLAY_RADIO_ALARM"
     private const val REQUEST_CODE = 9301
-    private val _alarmAt = MutableStateFlow<Long?>(null)
-    val alarmAt: StateFlow<Long?> = _alarmAt
+    private val _alarm = MutableStateFlow<ScheduledAlarm?>(null)
+    val alarm: StateFlow<ScheduledAlarm?> = _alarm
+
+    private fun store(context: Context): SharedPreferences =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun pending(context: Context): PendingIntent =
         PendingIntent.getBroadcast(
@@ -31,38 +42,64 @@ object RadioAlarm {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    fun init(context: Context) {
-        _alarmAt.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getLong("at", 0L).takeIf { it > System.currentTimeMillis() }
-    }
-
-    /** Re-register a pending alarm after reboot or when exact-alarm access is granted. */
-    fun restoreScheduled(context: Context) {
-        val store = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val whenMillis = store.getLong("at", 0L)
+    /** Alarms saved by older versions have no hour, minute or repeat; take them from the time. */
+    private fun saved(context: Context): ScheduledAlarm? {
+        val store = store(context)
+        val at = store.getLong("at", 0L)
         val station = store.getString("station", null)
-        if (whenMillis <= System.currentTimeMillis() || station.isNullOrBlank()) {
-            store.edit().clear().apply()
-            _alarmAt.value = null
-            return
+        if (at <= 0L || station.isNullOrBlank()) return null
+        val local = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
+        return ScheduledAlarm(
+            at, station, store.getInt("hour", local.hour), store.getInt("minute", local.minute),
+            AlarmRepeat.fromSaved(store.getString("repeat", null)),
+        )
+    }
+
+    private fun save(context: Context, alarm: ScheduledAlarm?) {
+        val edit = store(context).edit().clear()
+        if (alarm != null) {
+            edit.putLong("at", alarm.at).putString("station", alarm.stationId)
+                .putInt("hour", alarm.hour).putInt("minute", alarm.minute)
+                .putString("repeat", alarm.repeat.name)
         }
-        _alarmAt.value = whenMillis
-        if (Library.stations.value.none { it.id == station }) {
-            store.edit().clear().apply()
-            _alarmAt.value = null
-            Library.logPlayback("Radio alarm cancelled: saved station no longer available")
-            return
-        }
-        if (canSchedule(context)) {
-            runCatching { schedule(context, whenMillis, station) }
-                .onFailure { Library.logPlayback("Radio alarm reschedule failed: ${it.javaClass.simpleName}") }
-        } else {
-            Library.logPlayback("Radio alarm needs exact-alarm permission to be restored")
+        edit.apply()
+        _alarm.value = alarm
+    }
+
+    fun init(context: Context) {
+        _alarm.value = saved(context)?.takeIf {
+            it.repeat != AlarmRepeat.ONCE || it.at > System.currentTimeMillis()
         }
     }
 
-    fun scheduledStation(context: Context): String? =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("station", null)
+    /** Registers the alarm again after a restart, app update, new time zone or alarm permission. */
+    fun restoreScheduled(context: Context) {
+        val alarm = saved(context) ?: return save(context, null)
+        val at = AlarmSchedule.restored(alarm.at, alarm.hour, alarm.minute, alarm.repeat, ZonedDateTime.now())
+            ?: return save(context, null)
+        register(context, alarm.copy(at = at.toInstant().toEpochMilli()))
+    }
+
+    /** Keeps the alarm saved even without permission, so granting it later restores the alarm. */
+    private fun register(context: Context, alarm: ScheduledAlarm) {
+        save(context, alarm)
+        if (!canSchedule(context)) {
+            Library.logPlayback("Radio alarm needs exact-alarm permission")
+            return
+        }
+        runCatching { setAlarmClock(context, alarm.at) }
+            .onFailure { Library.logPlayback("Radio alarm reschedule failed: ${it.javaClass.simpleName}") }
+    }
+
+    private fun setAlarmClock(context: Context, atMillis: Long) {
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val show = PendingIntent.getActivity(
+            context, REQUEST_CODE,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        manager.setAlarmClock(AlarmManager.AlarmClockInfo(atMillis, show), pending(context))
+    }
 
     fun canSchedule(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -80,35 +117,27 @@ object RadioAlarm {
         }
     }
 
-    fun schedule(context: Context, atMillis: Long, stationId: String) {
-        require(atMillis > System.currentTimeMillis()) { "Choose a future alarm time" }
+    fun schedule(context: Context, hour: Int, minute: Int, stationId: String, repeat: AlarmRepeat) {
         require(Library.stations.value.any { it.id == stationId && it.streams.isNotEmpty() }) {
             "Choose a saved station with a stream URL"
         }
         check(canSchedule(context)) { "Allow exact alarms in Android settings first" }
-        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val show = PendingIntent.getActivity(
-            context, REQUEST_CODE,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        manager.setAlarmClock(AlarmManager.AlarmClockInfo(atMillis, show), pending(context))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong("at", atMillis).putString("station", stationId).apply()
-        _alarmAt.value = atMillis
+        val at = AlarmSchedule.next(hour, minute, repeat, ZonedDateTime.now()).toInstant().toEpochMilli()
+        setAlarmClock(context, at)
+        save(context, ScheduledAlarm(at, stationId, hour, minute, repeat))
     }
 
     fun cancel(context: Context) {
         (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending(context))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-        _alarmAt.value = null
+        save(context, null)
     }
 
+    /** Called when the alarm rings: returns its station and sets the next one if it repeats. */
     fun consume(context: Context): String? {
-        val station = scheduledStation(context)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-        _alarmAt.value = null
-        return station
+        val alarm = saved(context) ?: return null
+        if (alarm.repeat == AlarmRepeat.ONCE) save(context, null)
+        else restoreScheduled(context)
+        return alarm.stationId
     }
 }
 
@@ -116,15 +145,13 @@ object RadioAlarm {
 class RadioAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != RadioAlarm.ACTION_PLAY_ALARM) return
+        Library.init(context)
         val station = RadioAlarm.consume(context)
         if (station == null) {
             Library.logPlayback("Radio alarm fired without a saved station")
             return
         }
-        if (Library.stations.value.none { it.id == station }) {
-            Library.logPlayback("Radio alarm station no longer exists")
-            return
-        }
+        // A station that no longer exists still wakes the listener: the service plays the alarm sound.
         runCatching {
             ContextCompat.startForegroundService(
                 context,
@@ -138,13 +165,17 @@ class RadioAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** Restores the single scheduled alarm after boot or newly granted alarm access. */
+/** Restores the alarm after boot, an app update, a time-zone change or newly granted alarm access. */
 class RadioAlarmBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
-            intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
-        ) return
-        Library.init(context)
-        RadioAlarm.restoreScheduled(context)
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
+                Library.init(context)
+                RadioAlarm.restoreScheduled(context)
+            }
+        }
     }
 }

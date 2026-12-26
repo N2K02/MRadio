@@ -90,6 +90,44 @@ object Library {
             .apply()
     }
 
+    /** The on-device model of what is usually played at this time of day. */
+    private var habits = ListeningHabits()
+    val habitsEnabled = MutableStateFlow(true)
+
+    @Synchronized
+    fun learnHabit(stationId: String, durationMs: Long) {
+        if (!habitsEnabled.value || TransientStations.isTransient(stationId)) return
+        habits.learn(stationId, durationMs, java.time.LocalDateTime.now())
+        prefs.edit().putString("habits", habits.toJson()).apply()
+    }
+
+    /** Turning learning off also forgets everything that was learned. */
+    @Synchronized
+    fun setHabitsEnabled(enabled: Boolean) {
+        habitsEnabled.value = enabled
+        val edit = prefs.edit().putBoolean("habitsEnabled", enabled)
+        if (!enabled) {
+            habits = ListeningHabits()
+            edit.remove("habits")
+        }
+        edit.apply()
+    }
+
+    /** The station usually played around now, or null while no habit is clear. */
+    @Synchronized
+    fun usualStation(): Station? {
+        if (!habitsEnabled.value) return null
+        val playable = (_stations.value + _recent.value).filterNot { isHidden(it) }.map { it.id }.toSet()
+        return habits.predict(java.time.LocalDateTime.now(), playable)?.let { find(it.stationId) }
+    }
+
+    /** The station for playback that starts by itself: the usual one, or the last one played. */
+    fun autoPlayStationId(): String? {
+        val last = lastPlayed
+        val since = last?.let(::lastWorked)?.let { System.currentTimeMillis() - it }
+        return AutoPlayChoice.choose(last, since, usualStation()?.id)
+    }
+
     fun clearListeningStats() {
         _listeningStats.value = ListeningStats()
         prefs.edit()
@@ -155,6 +193,8 @@ object Library {
             unknownNetworkEstimatedBytes = prefs.getLong("stats:otherBytes", 0L),
             unestimatedMs = prefs.getLong("stats:unestimatedMs", 0L),
         )
+        habitsEnabled.value = prefs.getBoolean("habitsEnabled", true)
+        habits = ListeningHabits.fromJson(prefs.getString("habits", null))
         autoPlayPhone.value = prefs.getBoolean("autoPlayPhone", false)
         autoPlayAuto.value = prefs.getBoolean("autoPlayAuto", true)
         initialized = true
@@ -205,11 +245,7 @@ object Library {
         val restored = (0 until items.length()).map { index ->
             val station = Station.fromJson(items.getJSONObject(index))
             require(station.id.length in 1..150 && station.name.length in 1..160) { "Invalid station" }
-            require(station.streams.size in 1..12 &&
-                station.streams.all { url ->
-                    url.length <= 2048 && (url.startsWith("https://", true) || url.startsWith("http://", true))
-                }
-            ) { "Invalid station stream URL" }
+            require(BackupRules.validStreams(station)) { "Invalid station stream URL" }
             station.copy(builtIn = false)
         }.distinctBy { it.id }.filterNot { restoredStation ->
             BuiltInStations.all.any { it.id == restoredStation.id }

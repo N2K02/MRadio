@@ -10,6 +10,7 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import android.content.Context
 import android.content.Intent
+import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -103,7 +104,14 @@ class PlaybackService : MediaLibraryService() {
     private var retryJob: Job? = null
     private var networkWatchdog: Job? = null
     private var selectionEpoch = 0L
-    private val listening = ListeningSessionTracker(SystemClock::elapsedRealtime, Library::recordListening)
+    private var alarmGuard: Job? = null
+    private val adaptiveBuffer = AdaptiveBuffer(SystemClock::elapsedRealtime)
+    private var lastTransport: String? = null
+    private var pausedAt: Long? = null
+    private val listening = ListeningSessionTracker(SystemClock::elapsedRealtime) { durationMs, bitrate, transport ->
+        Library.recordListening(durationMs, bitrate, transport)
+        current?.id?.let { Library.learnHabit(it, durationMs) }
+    }
     private var listeningJob: Job? = null
 
     private fun networkTransport(): String {
@@ -138,7 +146,12 @@ class PlaybackService : MediaLibraryService() {
         // Runs on a system thread; hop to the main thread before touching the player.
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
             scope.launch {
-                listening.update(networkTransport(), Library.audio.value?.bitrateKbps)
+                val transport = networkTransport()
+                if (lastTransport != transport) {
+                    lastTransport = transport
+                    adaptiveBuffer.onNetworkChanged()
+                }
+                listening.update(transport, Library.audio.value?.bitrateKbps)
             }
             if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -173,6 +186,7 @@ class PlaybackService : MediaLibraryService() {
             .setReadTimeoutMs(20_000)
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setLoadControl(AdaptiveLoadControl(adaptiveBuffer))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -193,10 +207,13 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_BUFFERING) {
                     Library.logPlayback("Buffering · ${current?.name ?: "unknown"}")
+                    // Buffering again in the middle of a station means the connection fell behind.
+                    if (wasPlaying && player.playWhenReady) adaptiveBuffer.onInterrupted()
                 }
                 if (playbackState == Player.STATE_READY) {
                     Library.logPlayback("Playing · ${current?.name ?: "unknown"}")
                     val station = current ?: return
+                    if (TransientStations.isAlarm(station.id)) return
                     queue.getOrNull(attempt)?.let { Library.markGood(station.id, it) }
                     wasPlaying = true
                     playedBefore = true
@@ -205,13 +222,18 @@ class PlaybackService : MediaLibraryService() {
                     retryJob?.cancel()
                     updateAudioInfo()
                 }
+                // A live station never ends by itself: its server closed the connection.
+                if (playbackState == Player.STATE_ENDED && !TransientStations.isTransient(current?.id)) {
+                    Library.logPlayback("Stream ended by the station · ${current?.name ?: "unknown"}")
+                    onStreamFailed()
+                }
+                refreshControls()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playbackActiveForUpdate = isPlaying
                 updateListening(isPlaying)
-                showCustomControls()
-                RadioWidgetProvider.refresh(this@PlaybackService, current?.name, isPlaying)
+                refreshControls()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     TileService.requestListeningState(
                         this@PlaybackService,
@@ -223,9 +245,11 @@ class PlaybackService : MediaLibraryService() {
             // The user paused: stop trying to reconnect.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) cancelRetry()
+                if (playWhenReady) rejoinLive() else pausedAt = SystemClock.elapsedRealtime()
                 if (playWhenReady && RadioResumePolicy.isHuaweiFamily(Build.MANUFACTURER)) {
                     Library.logPlayback("Playback enabled · reason=$reason · state=${player.playbackState}")
                 }
+                refreshControls()
             }
 
             override fun onTracksChanged(tracks: Tracks) = updateAudioInfo()
@@ -364,7 +388,7 @@ class PlaybackService : MediaLibraryService() {
             .setDisplayName("Quit radio")
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .build(),
-        current?.takeIf { !Library.inMine(it) }?.let {
+        current?.takeIf { !Library.inMine(it) && !TransientStations.isAlarm(it.id) }?.let {
             CommandButton.Builder(CommandButton.ICON_HEART_UNFILLED)
                 .setCustomIconResId(R.drawable.ic_heart)
                 .setSessionCommand(StationCommands.FAVOURITE)
@@ -375,14 +399,65 @@ class PlaybackService : MediaLibraryService() {
     )
 
 
+    private fun rejoinLive() {
+        val pausedFor = pausedAt?.let { SystemClock.elapsedRealtime() - it }
+        pausedAt = null
+        val station = current ?: return
+        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        if (!LiveResume.shouldRejoin(pausedFor, TransientStations.isTransient(station.id))) return
+        val url = queue.getOrNull(attempt) ?: return
+        val epoch = selectionEpoch
+        // Not from inside the player's own callback.
+        scope.launch {
+            if (selectionEpoch == epoch && player.playWhenReady) {
+                wasPlaying = false
+                play(station, url)
+            }
+        }
+    }
+
+    private fun reconnecting(): Boolean = waitingForNetwork || retryJob?.isActive == true
+
+    /** Playing, connecting or waiting to reconnect: the button must offer Pause. */
+    private fun playbackRequested(): Boolean = PlaybackToggle.isActive(player, reconnecting())
+
+    private var lastWidget: Triple<String?, Boolean, Boolean>? = null
+
+    /** Keeps the notification and the widget in step, without redrawing what did not change. */
+    private fun refreshControls() {
+        showCustomControls()
+        val state = Triple(current?.name, player.isPlaying, playbackRequested())
+        if (state == lastWidget) return
+        lastWidget = state
+        RadioWidgetProvider.refresh(this, state.first, state.second, state.third)
+    }
+
+    private fun togglePlayback() {
+        if (player.mediaItemCount > 0) {
+            PlaybackToggle.toggle(player, reconnecting())
+            return
+        }
+        // The notification can outlive a closed app: start the last station again.
+        val station = Library.lastPlayed?.let(Library::find) ?: Library.myStations().firstOrNull()
+        if (station == null || station.streams.isEmpty()) {
+            dismissCustomControls()
+            return
+        }
+        player.setMediaItem(startStation(station))
+        player.prepare()
+        player.play()
+    }
+
     /** Avoid rebuilding the same RemoteViews and notifying SystemUI on unrelated updates. */
     private var lastCustomControls: Triple<String?, String?, Boolean>? = null
 
     /** Experimental companion notification. Android's native Media3 player stays active. */
     private fun showCustomControls() {
-        if (!::player.isInitialized || player.mediaItemCount == 0) return
+        // Without a station (after Quit) the notification would stay behind with nothing to control.
+        if (!::player.isInitialized || player.mediaItemCount == 0 || current == null) return
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val key = Triple(current?.id, current?.name, player.isPlaying)
+        val active = playbackRequested()
+        val key = Triple(current?.id, current?.name, active)
         if (key == lastCustomControls) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(NotificationChannel(
@@ -396,7 +471,7 @@ class PlaybackService : MediaLibraryService() {
         val view = RemoteViews(packageName, R.layout.notification_radio_experimental).apply {
             setTextViewText(R.id.radio_title, "MRadio")
             setTextViewText(R.id.radio_station, current?.name ?: "Now playing")
-            setTextViewText(R.id.radio_play_pause, if (player.isPlaying) "❚❚" else "▶")
+            setTextViewText(R.id.radio_play_pause, if (active) "❚❚" else "▶")
             setOnClickPendingIntent(R.id.radio_quit, action("com.mradio.app.NOTIF_QUIT", 207))
             setOnClickPendingIntent(R.id.radio_previous, action("com.mradio.app.NOTIF_PREVIOUS", 208))
             setOnClickPendingIntent(R.id.radio_play_pause, action("com.mradio.app.NOTIF_PLAY_PAUSE", 209))
@@ -430,6 +505,8 @@ class PlaybackService : MediaLibraryService() {
         setSleepTimer(0)
         player.stop()
         player.clearMediaItems()
+        dismissCustomControls()
+        lastWidget = null
         RadioWidgetProvider.refresh(this, null, false)
         AppExit.request()
         stopSelf()
@@ -441,26 +518,48 @@ class PlaybackService : MediaLibraryService() {
             "com.mradio.app.NOTIF_PREVIOUS" -> { switchStation(-1); showCustomControls(); return START_NOT_STICKY }
             "com.mradio.app.NOTIF_NEXT" -> { switchStation(+1); showCustomControls(); return START_NOT_STICKY }
             "com.mradio.app.NOTIF_PLAY_PAUSE" -> {
-                if (player.isPlaying) player.pause() else player.play()
+                togglePlayback()
                 showCustomControls()
                 return START_NOT_STICKY
             }
         }
         if (intent?.action == RadioAlarm.ACTION_PLAY_ALARM) {
-            val stationId = intent.getStringExtra("stationId")
-            val station = stationId?.let { Library.find(it) }
-            if (station != null) {
-                // Start immediately so Media3 can create its foreground media notification.
-                player.setMediaItem(startStation(station))
-                player.prepare()
-                player.play()
-                Library.logPlayback("Radio alarm started · ${station.name}")
-            } else {
-                stopSelf(startId)
-            }
+            startAlarm(intent.getStringExtra("stationId"))
             return START_NOT_STICKY
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    /** Rings with the chosen station, or with the phone's alarm sound when it cannot play. */
+    private fun startAlarm(stationId: String?) {
+        // Start immediately so Media3 can create its foreground media notification.
+        val station = stationId?.let(Library::find)?.takeIf { it.streams.isNotEmpty() }
+        if (station == null) {
+            playAlarmTone()
+            return
+        }
+        player.setMediaItem(startStation(station))
+        player.prepare()
+        player.play()
+        Library.logPlayback("Radio alarm started · ${station.name}")
+        alarmGuard = scope.launch {
+            delay(AlarmFallback.WAIT_MS)
+            if (AlarmFallback.needed(
+                    stationUnchanged = current?.id == station.id,
+                    playWhenReady = player.playWhenReady,
+                    ready = player.playbackState == Player.STATE_READY,
+                )
+            ) playAlarmTone()
+        }
+    }
+
+    private fun playAlarmTone() {
+        val tones = listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE)
+            .mapNotNull { RingtoneManager.getDefaultUri(it)?.toString() }
+        Library.logPlayback("Radio alarm switched to the phone's alarm sound")
+        player.setMediaItem(startStation(Station(TransientStations.ALARM_TONE, "Radio alarm", tones, "alarm sound")))
+        player.prepare()
+        player.play()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
@@ -489,10 +588,15 @@ class PlaybackService : MediaLibraryService() {
     private fun startStation(station: Station): MediaItem {
         SoundFx.onNewStream()
         selectionEpoch++
+        alarmGuard?.cancel()
+        pausedAt = null
+        // Count the minutes so far for the station that is ending, not for the new one.
+        listening.checkpoint()
         current = station
+        player.repeatMode = if (TransientStations.isAlarm(station.id)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         // The Compose player resolves media IDs through Library.find(). A shared URL
         // is a temporary playable station, not a persisted favourite.
-        if (station.id.startsWith("external:")) Library.remember(listOf(station))
+        if (TransientStations.isTransient(station.id)) Library.remember(listOf(station))
         else Library.recordPlayed(station)
         Library.logPlayback("Selected · ${station.name}")
         queue = Library.orderedStreams(station)
@@ -501,8 +605,7 @@ class PlaybackService : MediaLibraryService() {
         wasPlaying = false
         playedBefore = false
         cancelRetry()
-        RadioWidgetProvider.refresh(this, station.name, false)
-        if (!station.id.startsWith("external:")) Library.lastPlayed = station.id
+        if (!TransientStations.isTransient(station.id)) Library.lastPlayed = station.id
         Library.audio.value = null
         lastSong = null
         refreshButtons()
@@ -515,6 +618,13 @@ class PlaybackService : MediaLibraryService() {
 
         // The user paused: don't fight them.
         if (!player.playWhenReady) return
+
+        // The alarm sound is on the phone, so it never waits for a connection.
+        if (TransientStations.isAlarm(station.id)) {
+            attempt++
+            queue.getOrNull(attempt)?.let { play(station, it) }
+            return
+        }
 
         // No internet: every stream would fail, so skip the fallbacks and wait for the connection.
         if (!hasNetwork()) {
@@ -834,6 +944,7 @@ class PlaybackService : MediaLibraryService() {
                 StationCommands.PREVIOUS.customAction -> switchStation(-1)
                 StationCommands.EXIT.customAction -> exitApp()
                 StationCommands.FAVOURITE.customAction -> current?.let {
+                    if (TransientStations.isAlarm(it.id)) return@let
                     if (it.id.startsWith("external:")) {
                         it.streams.firstOrNull()?.let { url -> Library.saveSharedStream(url, it.name) }
                     } else Library.addToMine(it)
@@ -999,7 +1110,11 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 // A browser connection alone never starts audio. Only the media
                 // controller's explicit resumption request can restore a station.
-                val station = Library.lastPlayed?.let { resolve(it) }
+                // In the car the app starts by itself, so it may follow the listener's habit. A
+                // headset or notification button always resumes the last station.
+                val automatic = controller.packageName == "com.google.android.projection.gearhead"
+                val chosen = if (automatic) Library.autoPlayStationId() else Library.lastPlayed
+                val station = chosen?.let { resolve(it) }
                     ?: Library.myStations().firstOrNull()
                     ?: Library.stations.value.firstOrNull()
                 val items = if (station != null) listOf(startStation(station)) else emptyList()

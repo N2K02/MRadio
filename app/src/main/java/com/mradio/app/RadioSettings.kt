@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,7 +79,9 @@ internal fun RadioSettings(
     val updateAvailable = updaterState.hasPendingUpdate()
     val listeningStats by Library.listeningStats.collectAsState()
     val stationList by Library.stations.collectAsState()
-    val alarmAt by RadioAlarm.alarmAt.collectAsState()
+    val alarm by RadioAlarm.alarm.collectAsState()
+    val habitsEnabled by Library.habitsEnabled.collectAsState()
+    var alarmRepeat by rememberSaveable { mutableStateOf(alarm?.repeat ?: AlarmRepeat.ONCE) }
     var alarmStationId by rememberSaveable { mutableStateOf("") }
     var alarmMenuOpen by remember { mutableStateOf(false) }
     var alarmError by remember { mutableStateOf<String?>(null) }
@@ -180,21 +183,15 @@ internal fun RadioSettings(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (current == SettingsDestination.MAIN) {
-                            Text(
-                                "Make listening your own",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-                            )
                             ListItem(
                                 headlineContent = { Text("Playback & audio") },
-                                supportingContent = { Text("Auto-play and volume normalization") },
+                                supportingContent = { Text("Auto-play, listening habits and volume") },
                                 leadingContent = { Icon(Icons.Rounded.VolumeUp, null) },
                                 modifier = Modifier.clickable { onPageChange(SettingsDestination.PLAYBACK) },
                             )
                             ListItem(
                                 headlineContent = { Text("Radio alarm") },
-                                supportingContent = { Text("Schedule a station to play at a chosen time") },
+                                supportingContent = { Text("Wake up to a station, once or on repeat") },
                                 leadingContent = { Icon(Icons.Rounded.Alarm, null) },
                                 modifier = Modifier.clickable { onPageChange(SettingsDestination.ALARM) },
                             )
@@ -228,7 +225,7 @@ internal fun RadioSettings(
                         } else if (current == SettingsDestination.PLAYBACK) {
                             ListItem(
                                 headlineContent = { Text("Auto-play on phone") },
-                                supportingContent = { Text("Play the last station when opening the app") },
+                                supportingContent = { Text(if (habitsEnabled) "Play your usual or last station when opening the app" else "Play the last station when opening the app") },
                                 trailingContent = {
                                     Switch(checked = phoneAutoPlay, onCheckedChange = Library::setAutoPlayPhone)
                                 },
@@ -236,11 +233,19 @@ internal fun RadioSettings(
                             )
                             ListItem(
                                 headlineContent = { Text("Auto-play in Android Auto") },
-                                supportingContent = { Text("Allow resuming the last station when Android Auto requests playback") },
+                                supportingContent = { Text(if (habitsEnabled) "Start your usual or last station when Android Auto asks for playback" else "Allow resuming the last station when Android Auto requests playback") },
                                 trailingContent = {
                                     Switch(checked = carAutoPlay, onCheckedChange = Library::setAutoPlayAuto)
                                 },
                                 modifier = Modifier.clickable { Library.setAutoPlayAuto(!carAutoPlay) },
+                            )
+                            ListItem(
+                                headlineContent = { Text("Learn my listening habits") },
+                                supportingContent = { Text("Learns which station you play at each time of day and suggests it on Home. It stays on this phone, and turning it off clears it.") },
+                                trailingContent = {
+                                    Switch(checked = habitsEnabled, onCheckedChange = Library::setHabitsEnabled)
+                                },
+                                modifier = Modifier.clickable { Library.setHabitsEnabled(!habitsEnabled) },
                             )
                             HorizontalDivider()
                             ListItem(
@@ -264,7 +269,7 @@ internal fun RadioSettings(
                                 .filter { it.streams.isNotEmpty() }
                                 .distinctBy { it.id }
                             val chosen = available.firstOrNull { it.id == alarmStationId }
-                                ?: available.firstOrNull { it.id == RadioAlarm.scheduledStation(context) }
+                                ?: available.firstOrNull { it.id == alarm?.stationId }
                                 ?: available.firstOrNull()
                             ListItem(
                                 headlineContent = { Text("Alarm station") },
@@ -290,18 +295,36 @@ internal fun RadioSettings(
                                     }
                                 },
                             )
-                            alarmAt?.let { at ->
+                            ListItem(
+                                headlineContent = { Text("Repeat") },
+                                supportingContent = {
+                                    Row(
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        AlarmRepeat.entries.forEach { option ->
+                                            FilterChip(
+                                                selected = alarmRepeat == option,
+                                                onClick = { alarmRepeat = option },
+                                                label = { Text(option.label) },
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                            alarm?.let { next ->
                                 ListItem(
                                     headlineContent = { Text("Upcoming alarm") },
                                     supportingContent = {
                                         val time = java.text.DateFormat.getDateTimeInstance(
                                             java.text.DateFormat.MEDIUM,
                                             java.text.DateFormat.SHORT,
-                                        ).format(java.util.Date(at))
+                                        ).format(java.util.Date(next.at))
                                         val stationName = available.firstOrNull {
-                                            it.id == RadioAlarm.scheduledStation(context)
+                                            it.id == next.stationId
                                         }?.name ?: "Station unavailable"
-                                        Text("$time · $stationName")
+                                        val repeat = if (next.repeat == AlarmRepeat.ONCE) "" else " · ${next.repeat.label}"
+                                        Text("$time · $stationName$repeat")
                                     },
                                     trailingContent = {
                                         TextButton(onClick = { RadioAlarm.cancel(context) }) { Text("Cancel") }
@@ -309,8 +332,8 @@ internal fun RadioSettings(
                                 )
                             }
                             ListItem(
-                                headlineContent = { Text("Set one-time alarm") },
-                                supportingContent = { Text("Choose a time. If today's time has passed, the alarm is set for tomorrow.") },
+                                headlineContent = { Text(if (alarm == null) "Set alarm" else "Change alarm") },
+                                supportingContent = { Text("Choose a time. It rings at the next matching day.") },
                                 leadingContent = { Icon(Icons.Rounded.Alarm, null) },
                                 modifier = Modifier.clickable {
                                     if (chosen == null) {
@@ -319,32 +342,26 @@ internal fun RadioSettings(
                                         alarmError = "Allow exact alarms in Android settings, then return to schedule."
                                         runCatching { RadioAlarm.requestPermission(context) }
                                     } else {
-                                        val now = java.util.Calendar.getInstance()
+                                        val shown = alarm?.let { it.hour to it.minute }
+                                            ?: java.time.LocalTime.now().let { it.hour to it.minute }
                                         android.app.TimePickerDialog(
                                             context,
                                             { _, hour, minute ->
-                                                val target = java.util.Calendar.getInstance().apply {
-                                                    set(java.util.Calendar.HOUR_OF_DAY, hour)
-                                                    set(java.util.Calendar.MINUTE, minute)
-                                                    set(java.util.Calendar.SECOND, 0)
-                                                    set(java.util.Calendar.MILLISECOND, 0)
-                                                    if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
-                                                }
                                                 alarmError = runCatching {
-                                                    RadioAlarm.schedule(context, target.timeInMillis, chosen.id)
+                                                    RadioAlarm.schedule(context, hour, minute, chosen.id, alarmRepeat)
                                                     null
                                                 }.getOrElse { it.message ?: "Could not schedule alarm" }
                                             },
-                                            now.get(java.util.Calendar.HOUR_OF_DAY),
-                                            now.get(java.util.Calendar.MINUTE),
-                                            true,
+                                            shown.first,
+                                            shown.second,
+                                            android.text.format.DateFormat.is24HourFormat(context),
                                         ).show()
                                     }
                                 },
                             )
                             ListItem(
-                                headlineContent = { Text("Android alarm access") },
-                                supportingContent = { Text("Exact-alarm permission may be required. The alarm needs network access to play, and may not survive a device restart.") },
+                                headlineContent = { Text("Good to know") },
+                                supportingContent = { Text("The alarm uses your media volume and comes back after a restart. If the station isn't playing within 40 seconds, your phone's alarm sound plays instead.") },
                             )
                             alarmError?.let { message ->
                                 ListItem(headlineContent = {

@@ -11,7 +11,7 @@ class CustomNotificationEfficiencyTest {
             File("app/src/main/java/com/mradio/app/PlaybackService.kt")
         ).first { it.exists() }
         val code = file.readText()
-        assertTrue(code.contains("val key = Triple(current?.id, current?.name, player.isPlaying)"))
+        assertTrue(code.contains("val key = Triple(current?.id, current?.name, active)"))
         assertTrue(code.contains("if (key == lastCustomControls) return"))
         assertTrue(code.contains("lastCustomControls = key"))
         assertTrue(code.contains("lastCustomControls = null"))
