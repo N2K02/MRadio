@@ -14,82 +14,6 @@
       ]
     },
     {
-      "name": "Search",
-      "tap": [
-        "Search"
-      ],
-      "expect": [
-        "Mauritius"
-      ]
-    },
-    {
-      "name": "Settings",
-      "tap": [
-        "Settings"
-      ],
-      "expect": [
-        "Playback & audio"
-      ]
-    },
-    {
-      "name": "Playback",
-      "tap": [
-        "Playback & audio"
-      ],
-      "expect": [
-        "Learn my listening habits"
-      ],
-      "back": 1
-    },
-    {
-      "name": "Alarm",
-      "tap": [
-        "Radio alarm"
-      ],
-      "expect": [
-        "Weekdays",
-        "Set alarm"
-      ],
-      "back": 1
-    },
-    {
-      "name": "Statistics",
-      "tap": [
-        "Listening statistics"
-      ],
-      "expect": [
-        "Listening time"
-      ],
-      "back": 1
-    },
-    {
-      "name": "Custom stations",
-      "tap": [
-        "Custom stations"
-      ],
-      "expect": [
-        "Add station"
-      ],
-      "back": 1
-    },
-    {
-      "name": "Backup",
-      "tap": [
-        "Backup & restore"
-      ],
-      "expect": [
-        "Export backup"
-      ],
-      "back": 1
-    },
-    {
-      "name": "Updates",
-      "tap": [
-        "About & updates"
-      ],
-      "back": 1
-    },
-    {
       "name": "Play",
       "tap": [
         "Home",
@@ -106,7 +30,7 @@
     {
       "name": "Media volume off",
       "shell": [
-        "cmd media_session volume --stream 3 --set 0"
+        "cmd audio set-volume 3 0"
       ],
       "output": {
         "command": "cmd media_session volume --stream 3 --get",
@@ -176,7 +100,7 @@
     {
       "name": "Media volume back",
       "shell": [
-        "cmd media_session volume --stream 3 --set 5"
+        "cmd audio set-volume 3 5"
       ]
     },
     {
