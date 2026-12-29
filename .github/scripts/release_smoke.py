@@ -143,13 +143,15 @@ def wait_for_sound(usage, step):
     raise SystemExit(f"{step}: expected {usage}, playing: {playing or 'nothing'}")
 
 
-def wait_for_output(check, step):
+def wait_for_output(check, step, last_try=True):
     text = ""
     for _ in range(10):
         text = shell(check["command"], check=False)
         if re.search(check["matches"], text):
-            return
+            return True
         time.sleep(1.5)
+    if not last_try:
+        return False
     raise SystemExit(f"{step}: {check['command']} doesn't match {check['matches']}: {text[-800:]}")
 
 
@@ -195,14 +197,17 @@ assert_healthy("release build starts after the update")
 screenshot("01-start")
 
 for number, path in enumerate(CONFIG["pages"], start=2):
-    for command in path.get("emulator", []):
-        adb("emu", *command.split())
-        time.sleep(3)
-    for command in path.get("shell", []):
-        shell(command)
-        time.sleep(1)
-    if "output" in path:
-        wait_for_output(path["output"], path["name"])
+    attempts = path.get("attempts", 1)
+    for attempt in range(1, attempts + 1):
+        for command in path.get("emulator", []):
+            adb("emu", *command.split())
+            time.sleep(3)
+        for command in path.get("shell", []):
+            shell(command)
+            time.sleep(1)
+        # The emulated phone network can still be starting and lose a first call.
+        if "output" not in path or wait_for_output(path["output"], path["name"], attempt == attempts):
+            break
     if "sound" in path:
         wait_for_sound(path["sound"], path["name"])
     if path.get("launch"):

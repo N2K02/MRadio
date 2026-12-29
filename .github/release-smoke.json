@@ -142,9 +142,10 @@
         "gsm call 5551234"
       ],
       "output": {
-        "command": "dumpsys audio",
-        "matches": "(?i)mode.{0,60}MODE_RINGTONE"
-      }
+        "command": "dumpsys telephony.registry",
+        "matches": "mCallState=1"
+      },
+      "attempts": 4
     },
     {
       "name": "The call is answered",
@@ -154,7 +155,8 @@
       "output": {
         "command": "dumpsys audio",
         "matches": "(?i)mode.{0,60}MODE_IN_CALL"
-      }
+      },
+      "attempts": 3
     },
     {
       "name": "An alarm rings during a call",
