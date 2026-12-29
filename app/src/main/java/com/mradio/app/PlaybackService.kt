@@ -105,6 +105,7 @@ class PlaybackService : MediaLibraryService() {
     private var networkWatchdog: Job? = null
     private var selectionEpoch = 0L
     private var alarmGuard: Job? = null
+    private lateinit var alarmSound: AlarmSound
     private val adaptiveBuffer = AdaptiveBuffer(SystemClock::elapsedRealtime)
     private var lastTransport: String? = null
     private var pausedAt: Long? = null
@@ -187,16 +188,22 @@ class PlaybackService : MediaLibraryService() {
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setLoadControl(AdaptiveLoadControl(adaptiveBuffer))
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
+            .setAudioAttributes(audioAttributes(C.USAGE_MEDIA), /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        alarmSound = AlarmSound(
+            this,
+            useAlarmChannel = { alarm ->
+                player.setAudioAttributes(
+                    audioAttributes(if (alarm) C.USAGE_ALARM else C.USAGE_MEDIA), /* handleAudioFocus = */ !alarm,
+                )
+                // Earphones running empty in the night must not silence the alarm.
+                player.setHandleAudioBecomingNoisy(!alarm)
+            },
+            setVolume = { player.volume = it },
+            stopRadio = { player.pause() },
+        )
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -246,6 +253,8 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) cancelRetry()
                 if (playWhenReady) rejoinLive() else pausedAt = SystemClock.elapsedRealtime()
+                // Paused means awake: from here on it is an ordinary radio again.
+                if (!playWhenReady) alarmSound.end()
                 if (playWhenReady && RadioResumePolicy.isHuaweiFamily(Build.MANUFACTURER)) {
                     Library.logPlayback("Playback enabled · reason=$reason · state=${player.playbackState}")
                 }
@@ -503,6 +512,7 @@ class PlaybackService : MediaLibraryService() {
         current = null
         cancelRetry()
         setSleepTimer(0)
+        alarmSound.end()
         player.stop()
         player.clearMediaItems()
         dismissCustomControls()
@@ -534,11 +544,14 @@ class PlaybackService : MediaLibraryService() {
     private fun startAlarm(stationId: String?) {
         // Start immediately so Media3 can create its foreground media notification.
         val station = stationId?.let(Library::find)?.takeIf { it.streams.isNotEmpty() }
+        // Last night's sleep timer must not fade the alarm out.
+        setSleepTimer(0)
+        alarmSound.start()
         if (station == null) {
             playAlarmTone()
             return
         }
-        player.setMediaItem(startStation(station))
+        player.setMediaItem(startStation(station, alarm = true))
         player.prepare()
         player.play()
         Library.logPlayback("Radio alarm started · ${station.name}")
@@ -560,7 +573,7 @@ class PlaybackService : MediaLibraryService() {
             ownTone = "android.resource://$packageName/${R.raw.alarm_tone}",
         )
         Library.logPlayback("Radio alarm switched to the phone's alarm sound")
-        player.setMediaItem(startStation(Station(TransientStations.ALARM_TONE, "Radio alarm", tones, "alarm sound")))
+        player.setMediaItem(startStation(Station(TransientStations.ALARM_TONE, "Radio alarm", tones, "alarm sound"), alarm = true))
         player.prepare()
         player.play()
     }
@@ -580,6 +593,7 @@ class PlaybackService : MediaLibraryService() {
                 .unregisterNetworkCallback(networkCallback)
         }
         scope.cancel()
+        alarmSound.end()
         session.release()
         player.release()
         super.onDestroy()
@@ -587,8 +601,13 @@ class PlaybackService : MediaLibraryService() {
 
     // ---------------------------------------------------------------- playback + fallback
 
+    private fun audioAttributes(usage: Int): AudioAttributes =
+        AudioAttributes.Builder().setUsage(usage).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+
     /** Sets up the fallback queue for [station] and returns the item for its best stream. */
-    private fun startStation(station: Station): MediaItem {
+    private fun startStation(station: Station, alarm: Boolean = false): MediaItem {
+        // Choosing a station ends the alarm; the alarm's own station and sound don't.
+        if (!alarm) alarmSound.end()
         SoundFx.onNewStream()
         selectionEpoch++
         alarmGuard?.cancel()

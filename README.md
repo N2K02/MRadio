@@ -15,7 +15,7 @@
 - **Save your favourites** — keep the stations you love on Home for quick access.
 - **Enjoy uninterrupted listening** — stream in the background with lock-screen, notification, and Bluetooth controls. mRadio can try alternative streams when a station stops working.
 - **Listen in your car** — browse and control stations through Android Auto.
-- **Wake up to the radio** — set an alarm once, on weekdays, or every day. If the station can't play, an alarm sound does.
+- **Wake up to the radio** — set an alarm once, on weekdays, or every day. It rings at the alarm volume, even with media muted or during a call. If the station can't play, an alarm sound does.
 - **Let it learn, privately** — mRadio learns on your phone which station you play at each time of day and offers it on Home, on your phone and in the car. It also waits a little longer before playing on a weak connection, so there are fewer gaps. Nothing is sent anywhere, and you can turn learning off.
 - **Make it yours** — use a sleep timer and custom station links.
 

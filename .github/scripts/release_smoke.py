@@ -118,6 +118,43 @@ def wait_for_text(contains, absent, step):
     raise SystemExit(f"{step}: expected {contains}, not {absent}. Visible: {text}")
 
 
+def app_sounds():
+    """What this app is playing right now, by Android's own account."""
+    uid = re.search(r"uid:(\d+)", shell(f"pm list packages -U {PACKAGE}")).group(1)
+    return [line.strip() for line in shell("dumpsys audio").splitlines()
+            if "AudioPlaybackConfiguration" in line and f"u/pid:{uid}/" in line and "state:started" in line]
+
+
+def heard(line, usage):
+    """On the right channel and, where Android says so, not muted. Muted media is expected here."""
+    muted = re.search(r"mutedState:(\S+)", line)
+    return f"usage={usage} " in line and (usage != "USAGE_ALARM" or not muted or muted.group(1) == "none")
+
+
+def wait_for_sound(usage, step):
+    playing = []
+    for _ in range(30):
+        playing = app_sounds()
+        if playing and all(heard(line, usage) for line in playing):
+            print(f"  sound: {playing[0][playing[0].find('u/pid'):]}")
+            return
+        time.sleep(2)
+    print(shell("dumpsys audio | grep -iE 'focus|mode' | head -60", check=False))
+    raise SystemExit(f"{step}: expected {usage}, playing: {playing or 'nothing'}")
+
+
+def wait_for_output(check, step, last_try=True):
+    text = ""
+    for _ in range(10):
+        text = shell(check["command"], check=False)
+        if re.search(check["matches"], text):
+            return True
+        time.sleep(1.5)
+    if not last_try:
+        return False
+    raise SystemExit(f"{step}: {check['command']} doesn't match {check['matches']}: {text[-800:]}")
+
+
 def tap(label):
     shell(f"input tap {center(wait_for(label, scroll=True))}")
     time.sleep(2)
@@ -160,9 +197,19 @@ assert_healthy("release build starts after the update")
 screenshot("01-start")
 
 for number, path in enumerate(CONFIG["pages"], start=2):
-    for command in path.get("shell", []):
-        shell(command)
-        time.sleep(1)
+    attempts = path.get("attempts", 1)
+    for attempt in range(1, attempts + 1):
+        for command in path.get("emulator", []):
+            adb("emu", *command.split())
+            time.sleep(3)
+        for command in path.get("shell", []):
+            shell(command)
+            time.sleep(1)
+        # The emulated phone network can still be starting and lose a first call.
+        if "output" not in path or wait_for_output(path["output"], path["name"], attempt == attempts):
+            break
+    if "sound" in path:
+        wait_for_sound(path["sound"], path["name"])
     if path.get("launch"):
         launch(2)
     for label in path.get("tap", []):

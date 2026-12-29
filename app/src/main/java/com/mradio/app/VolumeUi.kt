@@ -17,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -31,21 +32,24 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
- * Volume: "−" slider "+" . Controls the phone's media volume, so it always matches the
- * hardware volume buttons (it follows them while the screen is open).
+ * Volume: "−" slider "+" . Controls the phone's media volume, or the alarm volume while the radio
+ * alarm plays, so it always matches the hardware volume buttons (it follows them while the screen
+ * is open).
  */
 @Composable
 fun VolumeRow(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var level by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    val alarm by AlarmSound.ringing.collectAsState()
+    val stream = if (alarm) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC
+    val max = remember(stream) { audio.getStreamMaxVolume(stream).coerceAtLeast(1) }
+    var level by remember(stream) { mutableIntStateOf(audio.getStreamVolume(stream)) }
 
     // Follow the hardware buttons and the system volume panel.
-    DisposableEffect(audio) {
+    DisposableEffect(audio, stream) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                level = audio.getStreamVolume(stream)
             }
         }
         context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
@@ -57,8 +61,8 @@ fun VolumeRow(modifier: Modifier = Modifier) {
         if (v == level) return
         level = v
         // Some phones refuse a change while Do Not Disturb rules apply; the slider then snaps back.
-        runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) }
-        level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        runCatching { audio.setStreamVolume(stream, v, 0) }
+        level = audio.getStreamVolume(stream)
     }
 
     Row(
@@ -78,7 +82,7 @@ fun VolumeRow(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .weight(1f)
                 .semantics {
-                    contentDescription = "Volume"
+                    contentDescription = if (alarm) "Alarm volume" else "Volume"
                     stateDescription = "${level * 100 / max}%"
                 },
         )
