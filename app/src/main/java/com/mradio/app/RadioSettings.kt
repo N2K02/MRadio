@@ -361,7 +361,7 @@ internal fun RadioSettings(
                             )
                             ListItem(
                                 headlineContent = { Text("Good to know") },
-                                supportingContent = { Text("The alarm uses your media volume and comes back after a restart. If the station isn't playing within 40 seconds, an alarm sound plays instead.") },
+                                supportingContent = { Text("The alarm uses the phone's alarm volume, even when media is muted, and comes back after a restart. If the station isn't playing within 40 seconds, an alarm sound plays instead.") },
                             )
                             alarmError?.let { message ->
                                 ListItem(headlineContent = {
