@@ -106,7 +106,7 @@
     {
       "name": "Media volume off",
       "shell": [
-        "cmd media_session volume --stream 3 --set 0"
+        "cmd audio set-volume 3 0"
       ],
       "output": {
         "command": "cmd media_session volume --stream 3 --get",
@@ -176,7 +176,7 @@
     {
       "name": "Media volume back",
       "shell": [
-        "cmd media_session volume --stream 3 --set 5"
+        "cmd audio set-volume 3 5"
       ]
     },
     {
