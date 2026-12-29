@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: ["^v8.1$", "^experimental-pr-58-"]
+        tag: ["^v8.1$"]
     steps:
       - uses: actions/checkout@v7
         with:

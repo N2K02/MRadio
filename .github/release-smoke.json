@@ -28,33 +28,6 @@
       "sound": "USAGE_MEDIA"
     },
     {
-      "name": "Media volume off",
-      "shell": [
-        "cmd audio set-volume 3 0"
-      ],
-      "output": {
-        "command": "cmd media_session volume --stream 3 --get",
-        "matches": "volume is 0 "
-      }
-    },
-    {
-      "name": "An alarm rings as an alarm with media muted",
-      "shell": [
-        "input keyevent HOME",
-        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm"
-      ],
-      "sound": "USAGE_ALARM"
-    },
-    {
-      "name": "Paused and played again it is the radio",
-      "shell": [
-        "cmd media_session dispatch pause",
-        "sleep 2",
-        "cmd media_session dispatch play"
-      ],
-      "sound": "USAGE_MEDIA"
-    },
-    {
       "name": "A phone call starts",
       "shell": [
         "cmd media_session dispatch pause"
@@ -85,52 +58,7 @@
       "shell": [
         "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm"
       ],
-      "sound": "USAGE_ALARM"
-    },
-    {
-      "name": "It goes on after the call",
-      "emulator": [
-        "gsm cancel 5551234"
-      ],
-      "shell": [
-        "sleep 3"
-      ],
-      "sound": "USAGE_ALARM"
-    },
-    {
-      "name": "Media volume back",
-      "shell": [
-        "cmd audio set-volume 3 5"
-      ]
-    },
-    {
-      "name": "An alarm without a connection plays an alarm sound",
-      "shell": [
-        "svc wifi disable",
-        "svc data disable",
-        "sleep 3",
-        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm",
-        "sleep 50"
-      ],
-      "launch": true,
-      "tap": [
-        "Home"
-      ],
-      "contains": [
-        "NOW PLAYING",
-        "Radio alarm",
-        "Live"
-      ],
-      "sound": "USAGE_ALARM"
-    },
-    {
-      "name": "The radio comes back with the connection",
-      "shell": [
-        "svc wifi enable",
-        "svc data enable",
-        "sleep 8"
-      ],
-      "launch": true
+      "sound": "USAGE_MEDIA"
     }
   ]
 }

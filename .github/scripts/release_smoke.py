@@ -125,12 +125,18 @@ def app_sounds():
             if "AudioPlaybackConfiguration" in line and f"u/pid:{uid}/" in line and "state:started" in line]
 
 
+def heard(line, usage):
+    """On the right channel and, where Android says so, not muted. Muted media is expected here."""
+    muted = re.search(r"mutedState:(\S+)", line)
+    return f"usage={usage} " in line and (usage != "USAGE_ALARM" or not muted or muted.group(1) == "none")
+
+
 def wait_for_sound(usage, step):
     playing = []
     for _ in range(30):
         playing = app_sounds()
-        if playing and all(f"usage={usage} " in line for line in playing):
-            print(f"  sound: {playing[0][:230]}")
+        if playing and all(heard(line, usage) for line in playing):
+            print(f"  sound: {playing[0][playing[0].find('u/pid'):]}")
             return
         time.sleep(2)
     print(shell("dumpsys audio | grep -iE 'focus|mode' | head -60", check=False))
