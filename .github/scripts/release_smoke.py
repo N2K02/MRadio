@@ -118,6 +118,35 @@ def wait_for_text(contains, absent, step):
     raise SystemExit(f"{step}: expected {contains}, not {absent}. Visible: {text}")
 
 
+def app_sounds():
+    """What this app is playing right now, by Android's own account."""
+    uid = re.search(r"uid:(\d+)", shell(f"pm list packages -U {PACKAGE}")).group(1)
+    return [line.strip() for line in shell("dumpsys audio").splitlines()
+            if "AudioPlaybackConfiguration" in line and f"u/pid:{uid}/" in line and "state:started" in line]
+
+
+def wait_for_sound(usage, step):
+    playing = []
+    for _ in range(30):
+        playing = app_sounds()
+        if playing and all(f"usage={usage} " in line for line in playing):
+            print(f"  sound: {playing[0][:230]}")
+            return
+        time.sleep(2)
+    print(shell("dumpsys audio | grep -iE 'focus|mode' | head -60", check=False))
+    raise SystemExit(f"{step}: expected {usage}, playing: {playing or 'nothing'}")
+
+
+def wait_for_output(check, step):
+    text = ""
+    for _ in range(10):
+        text = shell(check["command"], check=False)
+        if re.search(check["matches"], text):
+            return
+        time.sleep(1.5)
+    raise SystemExit(f"{step}: {check['command']} doesn't match {check['matches']}: {text[-800:]}")
+
+
 def tap(label):
     shell(f"input tap {center(wait_for(label, scroll=True))}")
     time.sleep(2)
@@ -160,9 +189,16 @@ assert_healthy("release build starts after the update")
 screenshot("01-start")
 
 for number, path in enumerate(CONFIG["pages"], start=2):
+    for command in path.get("emulator", []):
+        adb("emu", *command.split())
+        time.sleep(3)
     for command in path.get("shell", []):
         shell(command)
         time.sleep(1)
+    if "output" in path:
+        wait_for_output(path["output"], path["name"])
+    if "sound" in path:
+        wait_for_sound(path["sound"], path["name"])
     if path.get("launch"):
         launch(2)
     for label in path.get("tap", []):
