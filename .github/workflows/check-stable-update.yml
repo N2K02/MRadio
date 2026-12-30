@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {repo: MRadio, pkg: com.mradio.app, test: experimental-pr-59-run-439, stable: v8.3, previous: v8.2}
+          - {repo: HFreebuds, pkg: com.hfreebuds.app, test: experimental-pr-53-run-258, stable: v7.7, previous: v7.6}
+          - {repo: PixelCast, pkg: com.pixelcast.app, test: experimental-pr-52-run-223, stable: v7.0, previous: v6.9}
     steps:
       - uses: actions/checkout@v7
         with:

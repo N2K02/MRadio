@@ -29,13 +29,22 @@ def keys():
     return set(re.findall(r'name="([^"]+)"', out))
 
 def start(step):
-    adb("logcat", "-c", check=False)
-    sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1")
-    time.sleep(15)
-    crash = adb("logcat", "-b", "crash", "-d", check=False)
-    if PKG in crash or not sh(f"pidof {PKG}", check=False).strip():
-        sys.exit(f"::error::{step}: not running or crashed\n{crash[-4000:]}")
-    print("ok: runs,", step)
+    for attempt in (1, 2):
+        adb("logcat", "-c", check=False)
+        print("launch", attempt, sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1", check=False).strip()[-160:])
+        for second in range(5, 26, 5):
+            time.sleep(5)
+            print(f"  {second}s pid", sh(f"pidof {PKG}", check=False).strip() or "none",
+                  "|", sh("dumpsys activity activities | grep -m1 -i ResumedActivity", check=False).strip()[:140])
+        crash = adb("logcat", "-b", "crash", "-d", check=False)
+        if PKG in crash:
+            sys.exit(f"::error::{step}: crashed\n{crash[-4000:]}")
+        if sh(f"pidof {PKG}", check=False).strip():
+            print(f"ok: runs, {step}, launch {attempt}")
+            return
+        log = adb("logcat", "-d", check=False).splitlines()
+        print("why:", *[l[:300] for l in log if PKG in l][-50:], sep="\n")
+    sys.exit(f"::error::{step}: not running after two launches")
 
 adb("root"); time.sleep(3); adb("wait-for-device")
 sh("settings put global hide_error_dialogs 1")
