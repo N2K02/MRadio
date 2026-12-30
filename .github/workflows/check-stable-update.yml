@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {repo: PixelCast, pkg: com.pixelcast.app, test: experimental-pr-52-run-223, stable: v7.0, previous: v6.9}
+          - {repo: LocalAdb, pkg: dev.n2k02.localadb, test: experimental-pr-46-run-428, stable: v4.7, previous: v4.6}
     steps:
       - uses: actions/checkout@v7
         with:
