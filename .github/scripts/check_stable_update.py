@@ -48,7 +48,7 @@ def start(step):
 
 adb("root"); time.sleep(3); adb("wait-for-device")
 sh("settings put global hide_error_dialogs 1")
-print(adb("install", "--no-streaming", "test.apk").strip())
+print(adb("install", "--no-streaming", "-g", "test.apk").strip())
 start("test build")
 sh(f"am force-stop {PKG}"); time.sleep(2)
 before = info()

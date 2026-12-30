@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {repo: McpAdbAndroidLogger, pkg: dev.n2k02.mcplogger, test: experimental-shizuku-pr-75-run-789, stable: shizuku-v5.6, previous: shizuku-v5.5}
+          - {repo: PixelCast, pkg: com.pixelcast.app, test: experimental-pr-52-run-223, stable: v7.0, previous: v6.9}
     steps:
       - uses: actions/checkout@v7
         with:
