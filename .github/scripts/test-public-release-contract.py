@@ -2,6 +2,8 @@
 """Guard the public release contract without Android builds or credentials."""
 from pathlib import Path
 import re
+import os
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +70,44 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertNotIn('apksigner', validation)
         for task in ('testDebugUnitTest', 'lintDebug', 'assembleDebug'):
             self.assertIn(task, validation)
+
+    def test_visible_pr_sequence_is_used_in_signed_apk(self):
+        # Reproduce the actual .2 release on internal run 450 without credentials.
+        env = {**os.environ, "APP": "MRadio", "GITHUB_EVENT_NAME": "pull_request",
+               "GITHUB_RUN_NUMBER": "450", "BUILD_VARIANT": "Debug", "VERSION": "8.5",
+               "VERSION_SUFFIX": "-experimental.2", "VERSION_CODE": "100499",
+               "APK_NAME": "MRadio-8.5-experimental.2",
+               "EXPERIMENTAL_TITLE": "MRadio 8.5-experimental.2"}
+        script = ROOT / ".github/scripts/release-version-contract.sh"
+        def call(*args, environment=env):
+            return subprocess.run(["bash", str(script), *args], env=environment,
+                                  capture_output=True, text=True)
+        self.assertEqual(call("expected").stdout.strip(), "8.5-experimental.2-debug")
+        good = "package: name='com.mradio.app' versionCode='100499' versionName='8.5-experimental.2-debug'"
+        self.assertEqual(call("verify", good).returncode, 0)
+        for wrong in (good.replace("experimental.2-debug", "experimental.450-debug"),
+                      good.replace("100499", "100498"), good.replace("com.mradio.app", "com.other")):
+            self.assertNotEqual(call("verify", wrong).returncode, 0)
+        for overrides in ({"VERSION_SUFFIX": ""}, {"APK_NAME": "MRadio-8.5-experimental.450"},
+                          {"EXPERIMENTAL_TITLE": "MRadio 8.5-experimental.450"}):
+            self.assertNotEqual(call("expected", environment={**env, **overrides}).returncode, 0)
+        for event in ("push", "workflow_dispatch"):
+            stable = {**env, "GITHUB_EVENT_NAME": event, "BUILD_VARIANT": "Release",
+                      "VERSION": "8.4", "VERSION_SUFFIX": "", "VERSION_CODE": "100497",
+                      "APK_NAME": "MRadio-8.4"}
+            self.assertEqual(call("expected", environment=stable).stdout.strip(), "8.4")
+            self.assertEqual(call("verify", "package: name='com.mradio.app' versionCode='100497' versionName='8.4'",
+                                  environment=stable).returncode, 0)
+            self.assertNotEqual(call("expected", environment={**stable, "VERSION_SUFFIX": "-experimental.2"}).returncode, 0)
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        signing = build.split("- name: Build APK", 1)[1].split("- name: Upload signed APK", 1)[0]
+        self.assertNotIn('VERSION_SUFFIX="-experimental.$GITHUB_RUN_NUMBER"', signing)
+        self.assertIn('-PappVersionSuffix="$VERSION_SUFFIX"', signing)
+        self.assertIn('release-version-contract.sh expected', signing)
+        self.assertIn('release-version-contract.sh verify', signing)
+        self.assertIn('aapt2" dump badging "$APK_NAME.apk"', signing)
+        self.assertIn('tag="experimental-pr-$PR_NUMBER-run-$GITHUB_RUN_NUMBER"', build)
+        self.assertIn('VERSION_CODE=$(python3 .github/scripts/version_code.py', build)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]

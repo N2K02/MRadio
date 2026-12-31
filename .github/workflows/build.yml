@@ -171,10 +171,10 @@ jobs:
           yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           chmod +x gradlew
           set -o pipefail
-          VERSION_SUFFIX=""
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            VERSION_SUFFIX="-experimental.$GITHUB_RUN_NUMBER"
-          fi
+          # experimental_naming.py exports the visible PR sequence (not the legacy run number).
+          VERSION_SUFFIX="${VERSION_SUFFIX:-}"
+          export VERSION_SUFFIX
+          bash .github/scripts/release-version-contract.sh expected || exit 1
           EXTRA_FLAGS=()
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "${{ github.head_ref }}" = "feature/integrate-theme-and-updater" ]; then
             test -n "$N2K02_PACKAGES_TOKEN" || { echo "::error::Missing private package token"; exit 1; }
@@ -210,6 +210,8 @@ jobs:
             --out "$APK_NAME.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "$APK_NAME.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          BADGING=$("$BT/aapt2" dump badging "$APK_NAME.apk") || exit 1
+          bash .github/scripts/release-version-contract.sh verify "$BADGING" || exit 1
 
       # Preserve the signed APK even if optional public distribution is unavailable.
       - name: Upload signed APK (workflow artifact)
