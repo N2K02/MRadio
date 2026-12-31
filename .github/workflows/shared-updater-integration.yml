@@ -22,8 +22,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.14.3'
       - name: Build and test live shared updater
         env:
           N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
@@ -45,8 +43,6 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: '8.14.3'
       - name: Compile against private updater package
         env:
           N2K02_PACKAGES_USER: N2K02

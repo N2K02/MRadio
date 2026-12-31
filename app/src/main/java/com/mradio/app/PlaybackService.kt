@@ -934,15 +934,21 @@ class PlaybackService : MediaLibraryService() {
             return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 
-        /** Lets the app's own player bar ask for the next/previous station (see StationCommands). */
-        override fun onConnect(
+        /** Lets the app's player bar and trusted media controllers use the radio commands. */
+        override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): MediaSession.ConnectionResult {
-            val base = super.onConnect(session, controller)
-            if (!base.isAccepted) return base
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            // Media3 1.11's deprecated onConnect default is an empty-command sentinel,
+            // not the negotiated player permissions. Use its controller-aware defaults:
+            // the app/system/trusted media controllers can select and play a station,
+            // while an untrusted browser retains read-only session/player commands.
+            val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            val base = builder.build()
+            if (!controller.isTrusted) return Futures.immediateFuture(base)
+
+            return Futures.immediateFuture(
+                builder.setAvailableSessionCommands(
                     base.availableSessionCommands.buildUpon()
                         .add(StationCommands.NEXT)
                         .add(StationCommands.PREVIOUS)
@@ -950,9 +956,8 @@ class PlaybackService : MediaLibraryService() {
                         .add(StationCommands.FAVOURITE)
                         .add(StationCommands.SLEEP)
                         .build(),
-                )
-                .setAvailablePlayerCommands(base.availablePlayerCommands)
-                .build()
+                ).build(),
+            )
         }
 
         override fun onCustomCommand(
@@ -961,6 +966,9 @@ class PlaybackService : MediaLibraryService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (!controller.isTrusted) {
+                return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+            }
             when (customCommand.customAction) {
                 StationCommands.NEXT.customAction -> switchStation(+1)
                 StationCommands.PREVIOUS.customAction -> switchStation(-1)
