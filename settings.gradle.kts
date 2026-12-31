@@ -27,6 +27,17 @@ dependencyResolutionManagement {
             }
             run {
                 maven {
+                    name = "N2K02PrivateNetworkCore"
+                    url = uri("https://maven.pkg.github.com/N2K02/n2k02NetworkCore")
+                    credentials {
+                        username = "N2K02"
+                        password = providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull
+                    }
+                    content { includeModule("dev.n2k02", "networkcore") }
+                }
+            }
+            run {
+                maven {
                     name = "N2K02PrivateTheme"
                     url = uri("https://maven.pkg.github.com/N2K02/n2k02theme")
                     credentials {

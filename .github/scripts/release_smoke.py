@@ -438,6 +438,12 @@ def run(fixture):
         shell("settings put system font_scale 1.0")
         time.sleep(3)
     wait_for_sound("USAGE_MEDIA", "Active local radio before Quit", fixture, station=True)
+    # Verify real native policy in the installed minified release service.
+    pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
+    arne_logs = adb("logcat", "-d", "--pid", pid[0], "-s", "ARNE-Radio:I", check=False) if pid else ""
+    record(OUT, "arne-live-policy", {"rust": "event=live_policy engine=RUST routing=system_default" in arne_logs})
+    if "event=live_policy engine=RUST routing=system_default" not in arne_logs:
+        raise AssertionError("Running release radio did not execute shared Rust live policy")
     samples = []
     for _ in range(6):
         samples.append({"elapsed_s": time.monotonic(), "audio_started": bool(app_sounds())})
@@ -462,3 +468,4 @@ if __name__ == "__main__":
             except (Exception, SystemExit) as err:
                 print(f"Could not collect failure diagnostics: {err}")
             raise
+

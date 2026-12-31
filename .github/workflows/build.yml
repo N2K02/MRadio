@@ -210,6 +210,9 @@ jobs:
             --out "$APK_NAME.apk" $APK_INPUT
           rm -rf "$K"
           "$BT/apksigner" verify --print-certs "$APK_NAME.apk" | grep -E "Signer.*(DN|SHA-256 digest)"
+          "$BT/zipalign" -c -P 16 4 "$APK_NAME.apk" || exit 1
+          python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
+          python3 .github/scripts/verify-networkcore-apk.py "$APK_NAME.apk" || exit 1
           BADGING=$("$BT/aapt2" dump badging "$APK_NAME.apk") || exit 1
           bash .github/scripts/release-version-contract.sh verify "$BADGING" || exit 1
 

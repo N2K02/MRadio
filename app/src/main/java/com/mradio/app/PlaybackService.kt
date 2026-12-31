@@ -17,6 +17,8 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.PowerManager
+import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -35,6 +37,9 @@ import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -50,6 +55,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
+import dev.n2k02.networkcore.LiveRecoveryDecision
+import dev.n2k02.networkcore.LiveRecoveryPolicy
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -107,7 +114,12 @@ class PlaybackService : MediaLibraryService() {
     private var alarmGuard: Job? = null
     private lateinit var alarmSound: AlarmSound
     private val adaptiveBuffer = AdaptiveBuffer(SystemClock::elapsedRealtime)
-    private var lastTransport: String? = null
+    private var lastDefaultNetwork: Network? = null
+    private var defaultNetworkInitialized = false
+    private var lastDefaultRoute = DefaultRoute.UNKNOWN
+    private val transferMeter = LiveTransferMeter(SystemClock::elapsedRealtime) {
+        Log.i("ARNE-Radio", it.diagnostic())
+    }
     private var pausedAt: Long? = null
     private val listening = ListeningSessionTracker(SystemClock::elapsedRealtime) { durationMs, bitrate, transport ->
         Library.recordListening(durationMs, bitrate, transport)
@@ -143,29 +155,76 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        // Runs on a system thread; hop to the main thread before touching the player.
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            scope.launch {
-                val transport = networkTransport()
-                if (lastTransport != transport) {
-                    lastTransport = transport
-                    adaptiveBuffer.onNetworkChanged()
-                }
-                listening.update(transport, Library.audio.value?.bitrateKbps)
-            }
-            if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            ) {
-                scope.launch { onNetworkBack() }
-            }
+    /** Only observe the system default route; never request or bind another network. */
+    private fun refreshDefaultNetwork(expected: Network? = null) {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = cm.activeNetwork
+        if (expected != null && expected != active) return // late callback
+        val caps = cm.getNetworkCapabilities(active)
+        val route = when {
+            caps == null -> DefaultRoute.UNKNOWN
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> DefaultRoute.OTHER
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> DefaultRoute.WIFI
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> DefaultRoute.MOBILE
+            else -> DefaultRoute.OTHER
         }
+        transferMeter.onRoute(route)
+        if (!defaultNetworkInitialized || lastDefaultNetwork != active || lastDefaultRoute != route) {
+            lastDefaultNetwork = active
+            lastDefaultRoute = route
+            defaultNetworkInitialized = true
+            val decision = adaptiveBuffer.onNetworkChanged()
+            Log.i("ARNE-Radio", "event=default_route route=$route bufferMs=${decision.bufferMs} engine=${decision.backend}")
+        }
+        listening.update(networkTransport(), Library.audio.value?.bitrateKbps)
+        if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) onNetworkBack()
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            scope.launch { refreshDefaultNetwork(network) }
+        }
+        override fun onLost(network: Network) {
+            scope.launch { refreshDefaultNetwork() }
+        }
+    }
+
+    private val transferListener = object : TransferListener {
+        override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+            if (isNetwork) transferMeter.start()
+        }
+        override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+            if (isNetwork) transferMeter.bytes(bytesTransferred)
+        }
+        override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {
+            if (isNetwork) transferMeter.end()
+        }
+    }
+
+    /** Sample constraints at reconnect decisions only; never stop an active stream. */
+    private fun recoveryPlan(round: Int, reason: String? = null): LiveRecoveryDecision {
+        val pm = getSystemService(PowerManager::class.java)
+        val saver = runCatching { pm?.isPowerSaveMode == true }.getOrDefault(false)
+        val thermal = if (Build.VERSION.SDK_INT >= 29) runCatching { pm?.currentThermalStatus }.getOrNull() else null
+        val constrained = saver || (Build.VERSION.SDK_INT >= 29 &&
+            thermal != null && thermal >= PowerManager.THERMAL_STATUS_MODERATE)
+        val plan = LiveRecoveryPolicy.recovery(round, constrained)
+        if (reason != null) {
+            Log.i("ARNE-Radio", "event=recovery reason=$reason engine=${plan.backend} " +
+                "batterySaver=$saver thermalStatus=${thermal ?: -1} constrained=$constrained " +
+                "retryMs=${plan.retryMs} watchdogMs=${plan.watchdogMs} settleMs=${plan.settleMs}")
+        }
+        return plan
     }
 
     override fun onCreate() {
         super.onCreate()
         Library.init(this)
         SoundFx.init(this)
+        Log.i("ARNE-Radio", "event=live_policy engine=" + adaptiveBuffer.currentDecision().backend +
+            " routing=system_default dualNetwork=disabled cache=none prefetch=disabled")
 
         // The player's audio goes through SoundProcessor (station volume normalization).
         val renderers = object : DefaultRenderersFactory(this) {
@@ -185,6 +244,7 @@ class PlaybackService : MediaLibraryService() {
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(20_000)
+            .setTransferListener(transferListener)
         player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setLoadControl(AdaptiveLoadControl(adaptiveBuffer))
@@ -208,6 +268,7 @@ class PlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Library.logPlayback("Stream error ${error.errorCodeName} · ${current?.name ?: "unknown"}")
+                Log.i("ARNE-Radio", "event=stream_error code=${error.errorCode}")
                 onStreamFailed()
             }
 
@@ -215,7 +276,10 @@ class PlaybackService : MediaLibraryService() {
                 if (playbackState == Player.STATE_BUFFERING) {
                     Library.logPlayback("Buffering · ${current?.name ?: "unknown"}")
                     // Buffering again in the middle of a station means the connection fell behind.
-                    if (wasPlaying && player.playWhenReady) adaptiveBuffer.onInterrupted()
+                    if (wasPlaying && player.playWhenReady) {
+                        val decision = adaptiveBuffer.onInterrupted()
+                        Log.i("ARNE-Radio", "event=interruption engine=${decision.backend} bufferMs=${decision.bufferMs}")
+                    }
                 }
                 if (playbackState == Player.STATE_READY) {
                     Library.logPlayback("Playing · ${current?.name ?: "unknown"}")
@@ -284,6 +348,7 @@ class PlaybackService : MediaLibraryService() {
         // The notification's heart shows only while the station isn't in Favourite Radios.
         scope.launch { Library.mine.collect { refreshButtons() } }
 
+        refreshDefaultNetwork()
         runCatching {
             (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
                 .registerDefaultNetworkCallback(networkCallback)
@@ -593,6 +658,7 @@ class PlaybackService : MediaLibraryService() {
                 .unregisterNetworkCallback(networkCallback)
         }
         scope.cancel()
+        transferMeter.close()
         alarmSound.end()
         session.release()
         player.release()
@@ -676,9 +742,11 @@ class PlaybackService : MediaLibraryService() {
         }
         if (!lookedUpOnline) {
             lookedUpOnline = true
+            val epoch = selectionEpoch
             scope.launch {
                 val backups = Directory.alternates(station).filterNot { it in queue }
-                if (current?.id != station.id || !player.playWhenReady) return@launch
+                if (current?.id != station.id || selectionEpoch != epoch || !player.playWhenReady) return@launch
+                if (!hasNetwork()) { waitForNetwork(station); return@launch }
                 if (backups.isEmpty()) {
                     gaveUp(station)
                     return@launch
@@ -717,10 +785,12 @@ class PlaybackService : MediaLibraryService() {
         retryJob?.cancel()
         networkWatchdog?.cancel()
         val epoch = selectionEpoch
-        // Callback-first recovery with a low-frequency fallback for missed Android events.
+        // Callback-first recovery. Slow the existing watchdog only under policy constraints.
+        recoveryPlan(retryRound, "wait_network")
         networkWatchdog = scope.launch {
             while (waitingForNetwork && current?.id == station.id && selectionEpoch == epoch && player.playWhenReady) {
-                delay(15_000L)
+                delay(recoveryPlan(retryRound).watchdogMs)
+                if (!waitingForNetwork || current?.id != station.id || selectionEpoch != epoch || !player.playWhenReady) return@launch
                 if (hasNetwork()) onNetworkBack()
             }
         }
@@ -735,7 +805,7 @@ class PlaybackService : MediaLibraryService() {
         networkWatchdog = null
         waitingForNetwork = false
         // Give the connection a moment to settle before reconnecting.
-        scheduleRetry(station, 1500) { restartCycle(station) }
+        scheduleRetry(station, recoveryPlan(retryRound, "network_back").settleMs) { restartCycle(station) }
     }
 
     /** Starts again from the best stream (the remembered one first, then the fallbacks). */
@@ -752,6 +822,7 @@ class PlaybackService : MediaLibraryService() {
         retryJob = scope.launch {
             delay(delayMs)
             if (current?.id != station.id || selectionEpoch != epoch || !player.playWhenReady) return@launch
+            if (!hasNetwork()) { waitForNetwork(station); return@launch }
             action()
         }
     }
@@ -764,10 +835,11 @@ class PlaybackService : MediaLibraryService() {
         retryRound = 0
     }
 
-    /** Back off repeated stream failures: 5s, 10s, 20s, 40s, 60s, then 120s. */
+    /** ARNE bounded backoff, with constrained-mode floor and saturating retry count. */
     private fun nextBackoff(): Long {
-        val steps = longArrayOf(5_000, 10_000, 20_000, 40_000, 60_000, 120_000)
-        return steps[minOf(retryRound++, steps.size - 1)]
+        val delay = recoveryPlan(retryRound, "stream_retry").retryMs
+        retryRound = (retryRound + 1).coerceAtMost(5)
+        return delay
     }
 
     private fun play(station: Station, url: String) {
@@ -1171,3 +1243,4 @@ class PlaybackService : MediaLibraryService() {
         const val CONTENT_STYLE_GRID = 2
     }
 }
+

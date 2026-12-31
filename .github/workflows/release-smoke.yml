@@ -46,6 +46,9 @@ jobs:
           sign() { "$BT/apksigner" sign --ks "$smoke/test.jks" --ks-pass pass:throwaway --out "$2" "$1"; }
           sign "$(ls "$smoke"/stable/*.apk | head -1)" "$smoke/old.apk"
           sign app/build/outputs/apk/release/app-release-unsigned.apk "$smoke/new.apk"
+          "$BT/zipalign" -c -P 16 4 "$smoke/new.apk"
+          python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
+          python3 .github/scripts/verify-networkcore-apk.py "$smoke/new.apk"
           ls -l "$smoke"/*.apk
       - name: Test reliability helpers
         run: python3 -m unittest discover -s .github/scripts -p test_reliability.py

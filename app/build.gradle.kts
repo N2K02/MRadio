@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -59,7 +62,12 @@ android {
     }
 }
 
+// Pin only the exact independently verified published AAR.
+val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+
 dependencies {
+    implementation("dev.n2k02:networkcore:$networkCoreVersion")
     // Off by default until the private package and CI read-only credentials are ready.
     implementation("dev.n2k02:updater:0.1.54") // Live updater controller and UI
     implementation("dev.n2k02:theme:0.1.21") // Live Material 3 Expressive theme
@@ -129,7 +137,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.54").forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.54", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -141,4 +149,36 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
+    group = "verification"
+    description = "Verify published NetworkCore AAR and all previously supported Android ABIs"
+    doLast {
+        check(Regex("[0-9]+\\.[0-9]+\\.[0-9]+-exp-[a-f0-9]{12}").matches(networkCoreVersion))
+        check(Regex("[a-f0-9]{64}").matches(networkCoreChecksum))
+        val dep = project.dependencies.create("dev.n2k02:networkcore:$networkCoreVersion@aar")
+        val original = project.configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().buffered().use { input ->
+            val buffer = ByteArray(16_384)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) digest.update(buffer, 0, n)
+            }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == networkCoreChecksum) { "NetworkCore AAR digest mismatch" }
+        // Existing app was ABI-neutral; fail rather than exclude 32-bit devices.
+        ZipFile(original).use { aar ->
+            for (abi in listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) {
+                val entry = aar.getEntry("jni/$abi/libn2k02_network_jni.so")
+                check(entry != null && entry.size > 0) { "NetworkCore AAR missing $abi JNI support" }
+            }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyNetworkCoreArtifact)
 }

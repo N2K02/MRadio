@@ -28,6 +28,22 @@ class PublicReleaseContract(unittest.TestCase):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
 
+    def test_immutable_networkcore_and_release_native_gate(self):
+        build = (ROOT / 'app/build.gradle.kts').read_text()
+        self.assertRegex(build, r'val networkCoreVersion = "[0-9]+\.[0-9]+\.[0-9]+-exp-[a-f0-9]{12}"')
+        self.assertRegex(build, r'val networkCoreChecksum = "[a-f0-9]{64}"')
+        self.assertIn('"networkcore" to networkCoreVersion', build)
+        self.assertIn('dependsOn(verifyNetworkCoreArtifact)', build)
+        self.assertIn('sha == networkCoreChecksum', build)
+        self.assertIn('content { includeModule("dev.n2k02", "networkcore") }',
+                      (ROOT / 'settings.gradle.kts').read_text())
+        smoke = (ROOT / '.github/workflows/release-smoke.yml').read_text()
+        self.assertIn('verify-networkcore-apk.py', smoke)
+        self.assertIn('zipalign" -c -P 16', smoke)
+        runtime = (ROOT / '.github/scripts/release_smoke.py').read_text()
+        self.assertIn('event=live_policy engine=RUST', runtime)
+        self.assertIn('routing=system_default', runtime)
+
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
         events = re.search(r'(?m)^on:\n((?:[ \t].*\n)+)', build).group(1)
