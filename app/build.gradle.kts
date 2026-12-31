@@ -64,23 +64,23 @@ dependencies {
     implementation("dev.n2k02:updater:0.1.49") // Live updater controller and UI
     implementation("dev.n2k02:theme:0.1.20") // Live Material 3 Expressive theme
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.graphics:graphics-shapes:1.1.0")
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
 
     // Playback + MediaSession (notification, lock screen, Bluetooth, Android Auto)
-    implementation("androidx.media3:media3-exoplayer:1.8.0")
-    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
-    implementation("androidx.media3:media3-session:1.8.0")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-session:1.11.2")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20260814") // real JSON implementation for JVM migration tests
+    testImplementation("org.json:json:20261213") // real JSON implementation for JVM migration tests
 
     // Station logos (memory + disk cache)
-    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
 }
 
  
