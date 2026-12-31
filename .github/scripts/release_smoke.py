@@ -14,6 +14,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+from smoke_fixture import AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected
+
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
 OUT = Path(sys.argv[4])
@@ -131,16 +133,29 @@ def heard(line, usage):
     return f"usage={usage} " in line and (usage != "USAGE_ALARM" or not muted or muted.group(1) == "none")
 
 
-def wait_for_sound(usage, step):
+def wait_for_sound(usage, step, fixture=None, since=None, station=False):
     playing = []
+    station_selected = False
+    served = False
     for _ in range(30):
         playing = app_sounds()
-        if playing and all(heard(line, usage) for line in playing):
+        station_selected = not station or fixture_metadata_selected(shell("dumpsys media_session", check=False))
+        served = since is None or fixture.requests() > since
+        if playing and all(heard(line, usage) for line in playing) and station_selected and served:
             print(f"  sound: {playing[0][playing[0].find('u/pid'):]}")
             return
         time.sleep(2)
     print(shell("dumpsys audio | grep -iE 'focus|mode' | head -60", check=False))
-    raise SystemExit(f"{step}: expected {usage}, playing: {playing or 'nothing'}")
+    raise SystemExit(f"{step}: expected {usage}, playing: {playing or 'nothing'}, "
+                     f"fixture station selected={station_selected}, new fixture request={served}")
+
+
+def wait_for_silence(step):
+    for _ in range(20):
+        if not app_sounds():
+            return
+        time.sleep(1)
+    raise SystemExit(f"{step}: app audio did not pause")
 
 
 def wait_for_output(check, step, last_try=True):
@@ -169,72 +184,145 @@ def install(apk, *flags):
     adb("install", "--no-streaming", *flags, apk, timeout=300)
 
 
-adb("wait-for-device")
-# A slow emulator can report its own launcher as not responding and cover the app with a dialog.
-# Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
-shell("settings put global hide_error_dialogs 1")
-shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
-adb("logcat", "-c", check=False)
+def import_fixture(fixture):
+    # Use the ordinary app Backup & restore flow. Do not inject preferences or
+    # provide a production-only test hook. The stable APK must preserve this station on update.
+    source = OUT / BACKUP_NAME
+    source.write_text(json.dumps(backup(fixture.port)))
+    destination = f"/sdcard/Download/{BACKUP_NAME}"
+    shell("mkdir -p /sdcard/Download")
+    adb("push", str(source), destination)
+    shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{destination}",
+          check=False)
+    tap("Settings")
+    tap("Backup & restore")
+    tap("Restore backup")
+    if find(BACKUP_NAME) is None:
+        tap("Show roots")
+        tap("Downloads")
+    tap(BACKUP_NAME)
+    wait_for_text(["Restored 1 favorite stations and settings"], [], "Restore test station")
+    tap("Home")
+    wait_for("Favourite Radios")
+    wait_for(f"Play {STATION_NAME}", scroll=True)
 
-if OLD_APK != "-":
-    install(OLD_APK)
+
+def save_diagnostics(name):
+    # Only this throwaway emulator and synthetic station; no real device or user logs.
+    pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
+    logs = adb("logcat", "-d", "--pid", pid[0], check=False) if pid else ""
+    for title, data in (
+        ("app-logcat", logs),
+        ("media-session", shell("dumpsys media_session", check=False)),
+        ("audio", shell("dumpsys audio", check=False)),
+        ("screen", screen_text()),
+    ):
+        (OUT / f"{name}-{title}.txt").write_text(data)
+
+
+def run(fixture):
+    adb("wait-for-device")
+    # A slow emulator can report its own launcher as not responding and cover the app with a dialog.
+    # Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
+    shell("settings put global hide_error_dialogs 1")
+    shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
+    adb("logcat", "-c", check=False)
+
+    if OLD_APK != "-":
+        install(OLD_APK)
+        for command in CONFIG.get("setup", []):
+            shell(command, check=False)
+        launch()
+        assert_healthy("current stable starts")
+        screenshot("00-stable")
+        import_fixture(fixture)
+        mark = fixture.requests()
+        tap(f"Play {STATION_NAME}")
+        wait_for_sound("USAGE_MEDIA", "Stable plays the local station",
+                       fixture, since=mark, station=True)
+        wait_for_text(["NOW PLAYING", STATION_NAME, "Live"], ["Choose a station"],
+                      "Stable selected the fixture")
+        shell("cmd media_session dispatch pause")
+        wait_for_silence("Stable pauses")
+        save_diagnostics("stable")
+        install(NEW_APK, "-r")
+    else:
+        install(NEW_APK)
+    for helper in HELPERS:
+        install(helper, "-g")
     for command in CONFIG.get("setup", []):
         shell(command, check=False)
+
+    adb("logcat", "-c", check=False)
     launch()
-    assert_healthy("current stable starts")
-    screenshot("00-stable")
-    install(NEW_APK, "-r")
-else:
-    install(NEW_APK)
-for helper in HELPERS:
-    install(helper, "-g")
-for command in CONFIG.get("setup", []):
-    shell(command, check=False)
+    assert_healthy("release build starts after the update")
+    screenshot("01-start")
+    if OLD_APK == "-":
+        import_fixture(fixture)
+    else:
+        # Real backup-created favorite survives the in-place upgrade.
+        wait_for("Favourite Radios")
+        wait_for(f"Play {STATION_NAME}", scroll=True)
 
-adb("logcat", "-c", check=False)
-launch()
-assert_healthy("release build starts after the update")
-screenshot("01-start")
+    for number, path in enumerate(CONFIG["pages"], start=2):
+        attempts = path.get("attempts", 1)
+        if "fixture_available" in path:
+            fixture.set_available(path["fixture_available"])
+        mark = fixture.requests() if path.get("fresh_fixture_request") else None
+        for attempt in range(1, attempts + 1):
+            for command in path.get("emulator", []):
+                adb("emu", *command.split())
+                time.sleep(3)
+            for command in path.get("shell", []):
+                shell(command)
+                time.sleep(1)
+            # The emulated phone network can still be starting and lose a first call.
+            if "output" not in path or wait_for_output(path["output"], path["name"], attempt == attempts):
+                break
+        if "sound" in path and not path.get("sound_after_tap"):
+            wait_for_sound(path["sound"], path["name"], fixture, since=mark,
+                           station=path.get("fixture_station", False))
+        if path.get("launch"):
+            launch(2)
+        for label in path.get("tap", []):
+            tap(label)
+        if "sound" in path and path.get("sound_after_tap"):
+            wait_for_sound(path["sound"], path["name"], fixture, since=mark,
+                           station=path.get("fixture_station", False))
+        for label in path.get("expect", []):
+            wait_for(label, scroll=True)
+        if "contains" in path or "absent" in path:
+            wait_for_text(path.get("contains", []), path.get("absent", []), path["name"])
+        screenshot(f"{number:02d}-{re.sub('[^a-z0-9]+', '-', path['name'].lower())}")
+        assert_healthy(path["name"])
+        for _ in range(path.get("back", 0)):
+            shell("input keyevent BACK")
+            time.sleep(1.5)
 
-for number, path in enumerate(CONFIG["pages"], start=2):
-    attempts = path.get("attempts", 1)
-    for attempt in range(1, attempts + 1):
-        for command in path.get("emulator", []):
-            adb("emu", *command.split())
-            time.sleep(3)
-        for command in path.get("shell", []):
-            shell(command)
-            time.sleep(1)
-        # The emulated phone network can still be starting and lose a first call.
-        if "output" not in path or wait_for_output(path["output"], path["name"], attempt == attempts):
-            break
-    if "sound" in path:
-        wait_for_sound(path["sound"], path["name"])
-    if path.get("launch"):
-        launch(2)
-    for label in path.get("tap", []):
-        tap(label)
-    for label in path.get("expect", []):
-        wait_for(label, scroll=True)
-    if "contains" in path or "absent" in path:
-        wait_for_text(path.get("contains", []), path.get("absent", []), path["name"])
-    screenshot(f"{number:02d}-{re.sub('[^a-z0-9]+', '-', path['name'].lower())}")
-    assert_healthy(path["name"])
-    for _ in range(path.get("back", 0)):
-        shell("input keyevent BACK")
-        time.sleep(1.5)
+    shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
+    time.sleep(5)
+    assert_healthy("rotation")
+    screenshot("90-landscape")
+    shell("settings put system user_rotation 0")
+    shell("cmd uimode night yes")
+    time.sleep(4)
+    assert_healthy("dark theme")
+    screenshot("91-dark")
+    shell("input keyevent HOME")
+    time.sleep(2)
+    launch()
+    assert_healthy("return to the app")
+    print("Release smoke test passed")
 
-shell("settings put system accelerometer_rotation 0; settings put system user_rotation 1")
-time.sleep(5)
-assert_healthy("rotation")
-screenshot("90-landscape")
-shell("settings put system user_rotation 0")
-shell("cmd uimode night yes")
-time.sleep(4)
-assert_healthy("dark theme")
-screenshot("91-dark")
-shell("input keyevent HOME")
-time.sleep(2)
-launch()
-assert_healthy("return to the app")
-print("Release smoke test passed")
+
+if __name__ == "__main__":
+    with AudioFixture() as fixture:
+        try:
+            run(fixture)
+        except (Exception, SystemExit):
+            try:
+                screenshot("failure")
+                save_diagnostics("failure")
+            except (Exception, SystemExit) as err:
+                print(f"Could not collect failure diagnostics: {err}")
+            raise

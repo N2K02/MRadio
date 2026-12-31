@@ -90,18 +90,23 @@
       "back": 1
     },
     {
-      "name": "Play",
+      "name": "The radio plays as media",
       "tap": [
         "Home",
         "Play radio"
       ],
-      "expect": [
-        "NOW PLAYING"
+      "sound": "USAGE_MEDIA",
+      "sound_after_tap": true,
+      "fixture_station": true,
+      "fresh_fixture_request": true,
+      "contains": [
+        "NOW PLAYING",
+        "CI test tone",
+        "Live"
+      ],
+      "absent": [
+        "Choose a station"
       ]
-    },
-    {
-      "name": "The radio plays as media",
-      "sound": "USAGE_MEDIA"
     },
     {
       "name": "Media volume off",
@@ -117,9 +122,11 @@
       "name": "An alarm rings as an alarm with media muted",
       "shell": [
         "input keyevent HOME",
-        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm"
+        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId custom:release-smoke"
       ],
-      "sound": "USAGE_ALARM"
+      "sound": "USAGE_ALARM",
+      "fixture_station": true,
+      "fresh_fixture_request": true
     },
     {
       "name": "Paused and played again it is the radio",
@@ -128,7 +135,8 @@
         "sleep 2",
         "cmd media_session dispatch play"
       ],
-      "sound": "USAGE_MEDIA"
+      "sound": "USAGE_MEDIA",
+      "fixture_station": true
     },
     {
       "name": "A phone call starts",
@@ -161,9 +169,11 @@
     {
       "name": "An alarm rings during a call",
       "shell": [
-        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm"
+        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId custom:release-smoke"
       ],
-      "sound": "USAGE_ALARM"
+      "sound": "USAGE_ALARM",
+      "fixture_station": true,
+      "fresh_fixture_request": true
     },
     {
       "name": "It goes on after the call",
@@ -173,7 +183,8 @@
       "shell": [
         "sleep 3"
       ],
-      "sound": "USAGE_ALARM"
+      "sound": "USAGE_ALARM",
+      "fixture_station": true
     },
     {
       "name": "Media volume back",
@@ -187,7 +198,7 @@
         "svc wifi disable",
         "svc data disable",
         "sleep 3",
-        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId mu:topfm",
+        "am start-foreground-service -n com.mradio.app/.PlaybackService -a com.mradio.app.PLAY_RADIO_ALARM --es stationId custom:release-smoke",
         "sleep 50"
       ],
       "launch": true,
@@ -199,7 +210,8 @@
         "Radio alarm",
         "Live"
       ],
-      "sound": "USAGE_ALARM"
+      "sound": "USAGE_ALARM",
+      "fixture_available": false
     },
     {
       "name": "The radio comes back with the connection",
@@ -208,7 +220,25 @@
         "svc data enable",
         "sleep 8"
       ],
-      "launch": true
+      "launch": true,
+      "fixture_available": true,
+      "tap": [
+        "Home",
+        "Play CI test tone"
+      ],
+      "sound": "USAGE_MEDIA",
+      "sound_after_tap": true,
+      "fixture_station": true,
+      "fresh_fixture_request": true,
+      "contains": [
+        "NOW PLAYING",
+        "CI test tone",
+        "Live"
+      ],
+      "absent": [
+        "Choose a station",
+        "Radio alarm"
+      ]
     }
   ]
 }
