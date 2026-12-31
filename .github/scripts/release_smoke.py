@@ -9,13 +9,18 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
 
-from smoke_fixture import AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected
+from smoke_fixture import (
+    AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected,
+    INVALID_PLAYLIST_NAME, VALID_PLAYLIST_NAME, PARTIAL_NAME, FIRST_NAME, SECOND_NAME,
+    DUPLICATE_NAME, playlist_fixtures, assert_playlist_snapshot,
+)
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -208,6 +213,113 @@ def import_fixture(fixture):
     wait_for(f"Play {STATION_NAME}", scroll=True)
 
 
+def import_playlist(filename):
+    """Use the same ordinary DocumentsUI OpenDocument route as Backup & restore."""
+    tap("Settings")
+    tap("Custom stations")
+    tap("Import station playlist")
+    if find(filename) is None:
+        tap("Show roots")
+        tap("Downloads")
+    tap(filename)
+
+
+def export_playlist_snapshot(fixture, imported, label):
+    """Read the app's ordinary exported backup, never inject or inspect preferences."""
+    # Only synthetic files in this disposable emulator's Downloads directory.
+    def exports():
+        paths = shell("ls -1 /sdcard/Download/mradio-backup*.json 2>/dev/null", check=False).splitlines()
+        return [p for p in paths if re.fullmatch(r"/sdcard/Download/mradio-backup(?: \(\d+\))?\.json", p)]
+    if exports():
+        raise AssertionError("Unexpected pre-existing export in the synthetic Downloads directory")
+    tap("Settings")
+    tap("Backup & restore")
+    tap("Export backup")
+    # Explicitly choose Downloads even if DocumentsUI remembers the previous picker root.
+    for _ in range(8):
+        if find("Show roots") is not None:
+            tap("Show roots")
+            tap("Downloads")
+            break
+        if find("Downloads") is not None:
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("Backup CreateDocument did not open Downloads")
+    for _ in range(8):
+        save = find("Save")
+        if save is None:
+            save = find("SAVE")
+        if save is not None and save.get("enabled") != "false":
+            shell(f"input tap {center(save)}")
+            time.sleep(2)
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("Backup CreateDocument did not offer Save")
+    wait_for_text(["Backup exported successfully"], ["Export failed"], f"{label}: export backup")
+    written = exports()
+    if len(written) != 1:
+        raise AssertionError(f"Expected one new synthetic backup in Downloads, got {written}")
+    exported = shlex.quote(written[0])
+    payload = shell(f"cat {exported}")
+    snapshot = assert_playlist_snapshot(json.loads(payload), fixture.port, imported)
+    record(OUT, f"playlist-{label}", snapshot)
+    # Remove only the just-created synthetic export so the next Save cannot collide.
+    shell(f"rm -f {exported}")
+    print(f"ok: {label}: exact custom stations and favorite IDs/order in exported backup")
+
+
+def quit_and_reopen_for_playlist(step):
+    tap("Quit")
+    assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    launch()
+    assert_healthy(step)
+    wait_for("Favourite Radios")
+    if app_sounds():
+        raise AssertionError("Playlist test must not start playback")
+
+
+def check_playlist_import(fixture):
+    """After the original playback/Quit scenario, exercise the actual release SAF importer."""
+    for filename, content in playlist_fixtures().items():
+        source = OUT / filename
+        source.write_text(content, encoding="utf-8")
+        destination = f"/sdcard/Download/{filename}"
+        shell("mkdir -p /sdcard/Download")
+        adb("push", str(source), destination)
+        shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{destination}",
+              check=False)
+
+    mark = fixture.requests()
+    # The original active-playback Quit was already verified; reopening is intentional here.
+    launch()
+    assert_healthy("Explicit reopen for playlist import")
+    import_playlist(INVALID_PLAYLIST_NAME)
+    wait_for_text(["Import failed:", "Enter a valid HTTP or HTTPS stream URL"],
+                  [PARTIAL_NAME], "Reject playlist with invalid later URL")
+    screenshot("94-playlist-rejected")
+    quit_and_reopen_for_playlist("Reopen after invalid playlist")
+    export_playlist_snapshot(fixture, imported=False, label="invalid-reopened")
+
+    # Return from the Backup submenu to Settings before choosing the actual import route.
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    import_playlist(VALID_PLAYLIST_NAME)
+    wait_for_text(["Imported 2 stations"], [DUPLICATE_NAME, PARTIAL_NAME],
+                  "Valid playlist imports two distinct ordered stations")
+    wait_for(FIRST_NAME, scroll=True)
+    wait_for(SECOND_NAME, scroll=True)
+    screenshot("95-playlist-imported")
+    quit_and_reopen_for_playlist("Reopen after valid playlist")
+    export_playlist_snapshot(fixture, imported=True, label="valid-reopened")
+    if app_sounds() or fixture.requests() != mark:
+        raise AssertionError("Import/export/reopen unexpectedly started media playback")
+    tap("Quit")
+    assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    print("ok: late invalid playlist saved nothing; valid ordered/deduplicated stations persisted, then Quit")
+
+
 def save_diagnostics(name):
     # Only this throwaway emulator and synthetic station; no real device or user logs.
     pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
@@ -335,6 +447,7 @@ def run(fixture):
         raise AssertionError("Radio was not continuously in Android's started-audio state")
     tap("Quit")
     assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    check_playlist_import(fixture)
     print("Release smoke test passed")
 
 

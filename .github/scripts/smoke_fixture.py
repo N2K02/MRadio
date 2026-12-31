@@ -37,6 +37,56 @@ def backup(port):
     }
 
 
+# Real M3U content in .txt so the manifest-declared text/plain SAF filter is deterministic
+# across Android DocumentsUI MIME mappings. No station is played; .invalid is reserved.
+INVALID_PLAYLIST_NAME = "mradio-ci-invalid-playlist.txt"
+VALID_PLAYLIST_NAME = "mradio-ci-valid-playlist.txt"
+PARTIAL_NAME = "CI rejected partial"
+FIRST_NAME = "CI playlist Z first"
+SECOND_NAME = "CI playlist A second"
+DUPLICATE_NAME = "CI duplicate must not appear"
+FIRST_URL = "https://radio.example.invalid/zeta"
+SECOND_URL = "https://radio.example.invalid/alpha"
+
+
+def playlist_fixtures():
+    invalid = ("#EXTM3U\n#EXTINF:-1," + PARTIAL_NAME +
+               "\nhttps://radio.example.invalid/partial\n#EXTINF:-1,Invalid later entry\n"
+               "file:///not-an-http-stream\n")
+    valid = ("#EXTM3U\n#EXTINF:-1," + FIRST_NAME + "\n" + FIRST_URL +
+             "\n#EXTINF:-1," + DUPLICATE_NAME + "\n" + FIRST_URL +
+             "\n#EXTINF:-1," + SECOND_NAME + "\n" + SECOND_URL + "\n")
+    return {INVALID_PLAYLIST_NAME: invalid, VALID_PLAYLIST_NAME: valid}
+
+
+def assert_playlist_snapshot(data, port, imported):
+    """Inspect the app's ordinary, synthetic backup after actual Quit/reopen.
+
+    Check both saved custom stations and favorites, not just the screen or a success toast.
+    Unique IDs and exact order catch partial writes, duplicates and sorted/reordered batches.
+    """
+    if not isinstance(data, dict) or data.get("format") != "mradio-backup" or data.get("schema") != 1:
+        raise AssertionError("Expected the app's versioned backup format")
+    expected = [(STATION_NAME, [f"http://10.0.2.2:{port}/tone.wav"])]
+    if imported:
+        expected += [(FIRST_NAME, [FIRST_URL]), (SECOND_NAME, [SECOND_URL])]
+    stations = data.get("stations", [])
+    if not isinstance(stations, list) or any(not isinstance(s, dict) for s in stations):
+        raise AssertionError("Expected station objects in backup")
+    actual = [(s.get("name"), s.get("streams")) for s in stations]
+    if actual != expected:
+        raise AssertionError(f"Incorrect custom station snapshot: got {actual}, expected {expected}")
+    ids = [station.get("id") for station in stations]
+    if (not ids or ids[0] != STATION_ID or any(not isinstance(i, str) or not i for i in ids)
+            or len(set(ids)) != len(ids)):
+        raise AssertionError(f"Changed fixture ID or duplicated imported IDs: {ids}")
+    if data.get("favorites") != ids:
+        raise AssertionError(f"Incorrect favorite order: {data.get('favorites')} vs station IDs {ids}")
+    return {"stations": [{"id": i, "name": name, "streams": urls}
+                         for i, (name, urls) in zip(ids, actual)],
+            "favorites": ids}
+
+
 def range_bounds(header, length):
     """Inclusive byte bounds, or None for an unsatisfiable/unsupported Range."""
     if not header:
