@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+from reliability import assert_quit, capture_layout, cold_start_baseline, record
 
 from smoke_fixture import AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected
 
@@ -254,6 +255,7 @@ def run(fixture):
         shell(command, check=False)
 
     adb("logcat", "-c", check=False)
+    cold_start_baseline(shell, PACKAGE, OUT)
     launch()
     assert_healthy("release build starts after the update")
     screenshot("01-start")
@@ -312,6 +314,27 @@ def run(fixture):
     time.sleep(2)
     launch()
     assert_healthy("return to the app")
+    shell("settings put system font_scale 1.3")
+    try:
+        time.sleep(4)
+        tap("Home")
+        capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Search","Settings","Quit"], ("Home", "mRadio"))
+        tap("Settings")
+        capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Search","Settings","Quit"], ("Settings", "mRadio"))
+        tap("Home")
+    finally:
+        shell("settings put system font_scale 1.0")
+        time.sleep(3)
+    wait_for_sound("USAGE_MEDIA", "Active local radio before Quit", fixture, station=True)
+    samples = []
+    for _ in range(6):
+        samples.append({"elapsed_s": time.monotonic(), "audio_started": bool(app_sounds())})
+        time.sleep(1)
+    record(OUT, "playback-continuity", samples)
+    if not all(sample["audio_started"] for sample in samples):
+        raise AssertionError("Radio was not continuously in Android's started-audio state")
+    tap("Quit")
+    assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
     print("Release smoke test passed")
 
 

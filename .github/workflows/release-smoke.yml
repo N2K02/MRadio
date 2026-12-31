@@ -47,6 +47,8 @@ jobs:
           sign "$(ls "$smoke"/stable/*.apk | head -1)" "$smoke/old.apk"
           sign app/build/outputs/apk/release/app-release-unsigned.apk "$smoke/new.apk"
           ls -l "$smoke"/*.apk
+      - name: Test reliability helpers
+        run: python3 -m unittest discover -s .github/scripts -p test_reliability.py
       - name: Enable KVM access for the hosted emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -69,3 +71,5 @@ jobs:
           path: |
             ${{ runner.temp }}/smoke/screens/*.png
             ${{ runner.temp }}/smoke/screens/*.txt
+            ${{ runner.temp }}/smoke/screens/*.json
+            ${{ runner.temp }}/smoke/screens/*.xml
