@@ -63,13 +63,13 @@ android {
 }
 
 // Pin only the exact independently verified published AAR.
-val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
-val networkCoreChecksum = "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381"
+val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
 dependencies {
     implementation("dev.n2k02:networkcore:$networkCoreVersion")
     // Off by default until the private package and CI read-only credentials are ready.
-    implementation("dev.n2k02:updater:0.1.0-exp-15094e780544") // Live updater controller and UI
+    implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf") // Live updater controller and UI
     implementation("dev.n2k02:theme:0.1.21") // Live Material 3 Expressive theme
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -108,7 +108,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This immutable prerelease is based on the compact 0.1.54 line.
-            if (version == "0.1.0-exp-15094e780544") return@forEach
+            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -139,7 +139,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
+            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -191,7 +191,7 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     group = "verification"
     doLast {
         val expected = mapOf(
-            "updater:0.1.0-exp-15094e780544" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+            "updater:0.1.0-exp-a75ac468a5bf" to "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
         )
         expected.forEach { (coordinate, checksum) ->
             val dependency = project.dependencies.create("dev.n2k02:$coordinate@aar")
