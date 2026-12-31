@@ -176,7 +176,7 @@ object RadioBrowser {
             c.readTimeout = 10000
             c.setRequestProperty("User-Agent", USER_AGENT)
             if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} from $url")
-            return c.inputStream.bufferedReader().use { it.readText() }
+            return c.inputStream.use { BoundedRadioInput.readUtf8(it, BoundedRadioInput.DIRECTORY_JSON_BYTES) }
         } finally {
             c.disconnect()
         }

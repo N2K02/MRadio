@@ -50,12 +50,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import dev.n2k02.updater.hasPendingUpdate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Dedicated settings navigation, separate from playback state.
@@ -118,6 +123,8 @@ internal fun RadioSettings(
         }
     }
     var stationStatus by remember { mutableStateOf<String?>(null) }
+    var stationImporting by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
     val playlistExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
@@ -133,22 +140,26 @@ internal fun RadioSettings(
     val playlistImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            stationStatus = runCatching {
-                val data = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        require(output.size() + count <= 200_000) { "Playlist is too large" }
-                        output.write(buffer, 0, count)
+        if (uri != null && !stationImporting) {
+            stationImporting = true
+            stationStatus = "Importing stations…"
+            settingsScope.launch {
+                try {
+                    val imported = withContext(Dispatchers.IO) {
+                        val data = context.contentResolver.openInputStream(uri)?.use {
+                            BoundedRadioInput.readUtf8(it, BoundedRadioInput.LOCAL_PLAYLIST_BYTES)
+                        } ?: error("Could not read playlist")
+                        Library.importCustomPlaylist(data)
                     }
-                    output.toString(Charsets.UTF_8.name())
-                } ?: error("Could not read playlist")
-                val imported = Library.importCustomPlaylist(data)
-                "Imported $imported stations"
-            }.getOrElse { "Import failed: ${it.message}" }
+                    stationStatus = "Imported $imported stations"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    stationStatus = "Import failed: ${error.message ?: "Invalid playlist"}"
+                } finally {
+                    stationImporting = false
+                }
+            }
         }
     }
     var editingStation by remember { mutableStateOf<Station?>(null) }
@@ -377,8 +388,8 @@ internal fun RadioSettings(
                             )
                             ListItem(
                                 headlineContent = { Text("Import station playlist") },
-                                supportingContent = { Text("Add stations from an M3U or M3U8 file") },
-                                modifier = Modifier.clickable {
+                                supportingContent = { Text(if (stationImporting) "Importing stations…" else "Add stations from an M3U or M3U8 file") },
+                                modifier = Modifier.clickable(enabled = !stationImporting) {
                                     stationStatus = null
                                     playlistImportLauncher.launch(
                                         arrayOf("audio/x-mpegurl", "application/x-mpegurl", "text/plain", "application/octet-stream")

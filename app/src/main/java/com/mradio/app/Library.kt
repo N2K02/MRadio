@@ -209,6 +209,7 @@ object Library {
      * Portable, explicitly versioned backup of preferences and user-added stations.
      * Does not include playback diagnostics, stored download URLs or private app data.
      */
+    @Synchronized
     fun exportBackup(): String {
         check(initialized) { "Library is not initialized" }
         return JSONObject()
@@ -339,6 +340,7 @@ object Library {
         }.toString()).apply()
     }
 
+    @Synchronized
     fun togglePinned(id: String) {
         if (id !in _mine.value) return
         _pinned.value = if (id in _pinned.value) _pinned.value - id else _pinned.value + id
@@ -354,6 +356,7 @@ object Library {
     fun clearPlaybackLog() { _events.value = emptyList() }
 
     /** Saves links found for a known station (e.g. a Streema station's link once it played). */
+    @Synchronized
     fun update(station: Station) {
         if (_stations.value.none { it.id == station.id && !it.builtIn }) {
             seen[station.id] = station
@@ -371,6 +374,7 @@ object Library {
     fun isHidden(station: Station) = normalizeName(station.name) in _hidden.value
 
     /** Removes the station from every section and from search results. */
+    @Synchronized
     fun hide(station: Station) {
         removeFromMine(station.id)
         _hidden.value = _hidden.value + (normalizeName(station.name) to station.name)
@@ -440,11 +444,7 @@ object Library {
         val cleanTags = tags.trim()
         val cleanCountry = country.trim().uppercase(java.util.Locale.ROOT)
         require(cleanName.length in 1..100) { "Enter a station name (up to 100 characters)" }
-        require(cleanUrl.length in 10..2048 &&
-            (cleanUrl.startsWith("https://", true) || cleanUrl.startsWith("http://", true))
-        ) { "Enter a valid HTTP or HTTPS stream URL" }
-        val uri = android.net.Uri.parse(cleanUrl)
-        require(!uri.host.isNullOrBlank() && uri.userInfo == null) { "Invalid stream host" }
+        PlaylistImportPolicy.validatedHost(cleanUrl, ::hostWithoutCredentials)
         require(cleanTags.length <= 180) { "Genres must be 180 characters or fewer" }
         require(cleanCountry.length == 2 && cleanCountry.all(Char::isLetter)) {
             "Country must be a two-letter code"
@@ -490,6 +490,7 @@ object Library {
     }
 
     /** Export custom streams in a broadly compatible M3U playlist. */
+    @Synchronized
     fun exportCustomPlaylist(): String = buildString {
         appendLine("#EXTM3U")
         customStations().forEach { station ->
@@ -500,6 +501,9 @@ object Library {
         }
     }
 
+    private fun hostWithoutCredentials(url: String): String? =
+        android.net.Uri.parse(url).let { uri -> uri.host?.takeIf { uri.userInfo == null } }
+
     /**
      * Import local M3U playlists only. Reject malformed or oversized input before saving
      * anything; avoid duplicate entries based on existing custom stream URLs.
@@ -507,37 +511,47 @@ object Library {
     @Synchronized
     fun importCustomPlaylist(content: String): Int {
         check(initialized) { "Library is not initialized" }
-        require(content.length <= 200_000) { "Playlist is too large" }
-        val entries = mutableListOf<Pair<String, String>>()
-        var upcomingName: String? = null
-        content.lineSequence().forEach { raw ->
-            val line = raw.trim()
-            if (line.startsWith("#EXTINF:", true)) {
-                upcomingName = line.substringAfter(',', "").trim().take(100).ifBlank { null }
-            } else if (line.isNotEmpty() && !line.startsWith("#")) {
-                require(entries.size < 500) { "Too many stations in playlist" }
-                val parsed = android.net.Uri.parse(line)
-                require(line.length <= 2048 &&
-                    (line.startsWith("https://", true) || line.startsWith("http://", true)) &&
-                    !parsed.host.isNullOrBlank() && parsed.userInfo == null
-                ) { "Invalid stream URL in playlist" }
-                val title = upcomingName
-                    ?: parsed.host?.take(100)
-                    ?: "Imported station"
-                entries.add(title to line)
-                upcomingName = null
-            }
+        val current = _stations.value
+        val custom = current.filterNot { it.builtIn }
+        val existing = custom.flatMap { it.streams }.toSet()
+        val fresh = PlaylistImportPolicy.plan(content, existing, custom.size, ::hostWithoutCredentials)
+        if (fresh.isEmpty()) return 0
+        val imported = fresh.map { entry ->
+            Station(
+                id = "custom:${java.util.UUID.randomUUID()}",
+                name = entry.name,
+                streams = listOf(entry.url),
+                tags = "",
+                country = "MU",
+                builtIn = false,
+            )
         }
-        val existing = customStations().flatMap { it.streams }.toMutableSet()
-        val fresh = entries.distinctBy { it.second }.filter { it.second !in existing }
-        require(customStations().size + fresh.size <= 500) { "Custom station limit reached" }
-        fresh.forEach { (name, url) ->
-            saveCustomStation(null, name, url, "", "MU")
-        }
-        return fresh.size
+        val nextStations = current + imported
+        val nextMine = _mine.value + imported.map { it.id }
+        // Prepare both serialized values before touching preferences. A single
+        // editor commits both keys, and only then the two observable lists.
+        val stationJson = JSONArray().apply { (custom + imported).forEach { put(it.toJson()) } }.toString()
+        val mineJson = JSONArray(nextMine).toString()
+        val oldStations = prefs.getString("added", null)
+        val oldMine = prefs.getString("mine", null)
+        return PlaylistImportPolicy.commitBatch(imported.size, persist = {
+            prefs.edit().putString("added", stationJson).putString("mine", mineJson).commit()
+        }, rollback = {
+            // Android may update SharedPreferences' in-memory values even
+            // if its disk write fails. Restore both old keys together; a
+            // failed disk cannot be promised durable, so report failure.
+            prefs.edit().apply {
+                if (oldStations == null) remove("added") else putString("added", oldStations)
+                if (oldMine == null) remove("mine") else putString("mine", oldMine)
+            }.commit()
+        }, publish = {
+            _stations.value = nextStations
+            _mine.value = nextMine
+        })
     }
 
     /** Adds the station to Favourite Radios (at the end). Returns the id it is kept under. */
+    @Synchronized
     fun addToMine(station: Station): String {
         val keep = knownVersion(station) ?: station.copy(builtIn = false).also {
             _stations.value = _stations.value + it
@@ -551,6 +565,7 @@ object Library {
     }
 
     /** Moves a station up ([offset] -1) or down (+1) in Favourite Radios. */
+    @Synchronized
     fun moveInMine(id: String, offset: Int) {
         val list = _mine.value.toMutableList()
         val from = list.indexOf(id)
@@ -563,6 +578,7 @@ object Library {
     }
 
     /** Takes the station out of Favourite Radios. */
+    @Synchronized
     fun removeFromMine(id: String) {
         if (id in _mine.value) {
             if (id in _pinned.value) togglePinned(id)
@@ -572,6 +588,7 @@ object Library {
     }
 
     /** The heart: adds the station to Favourite Radios, or takes it out. */
+    @Synchronized
     fun toggleMine(station: Station) {
         val known = knownVersion(station)
         if (known != null && known.id in _mine.value) removeFromMine(known.id) else addToMine(station)
