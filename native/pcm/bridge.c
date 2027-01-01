@@ -24,3 +24,21 @@ JNIEXPORT jboolean JNICALL Java_com_mradio_app_NativePcm_processDirect(
     (*env)->SetFloatArrayRegion(env,snapshot,0,9,state);
     return (*env)->ExceptionCheck(env)?JNI_FALSE:JNI_TRUE;
 }
+
+extern int32_t mradio_playlist_scan(const uint16_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_mradio_app_NativePlaylist_scan(
+    JNIEnv* env,jclass clazz,jstring input) {
+    (void)clazz;
+    if (!input) return NULL;
+    jsize n=(*env)->GetStringLength(env,input);
+    if(n<0||n>200000)return NULL;
+    const jchar* data=(*env)->GetStringChars(env,input,NULL);
+    if(!data)return NULL;
+    int32_t offsets[501*4];
+    int32_t used=mradio_playlist_scan((const uint16_t*)data,(size_t)n,offsets,501*4);
+    (*env)->ReleaseStringChars(env,input,data);
+    if(used<0||used>501*4||used%4)return NULL;
+    jintArray result=(*env)->NewIntArray(env,used);
+    if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,offsets);
+    return result;
+}

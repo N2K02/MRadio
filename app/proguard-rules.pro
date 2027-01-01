@@ -5,3 +5,5 @@
 
 # Original Rust PCM engine ABI.
 -keep class com.mradio.app.NativePcm { *; }
+
+-keep class com.mradio.app.NativePlaylist { *; }

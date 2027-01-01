@@ -60,7 +60,9 @@ def android(sdk, out, target_dir):
                   ("rust_eh_personality" in line or "rust_begin_unwind" in line)]
         jni = [line for line in symbols.splitlines() if "Java_com_mradio_app_NativePcm_processDirect" in line
                and " UND " not in line]
-        if leaked or not jni:
+        playlist = any("Java_com_mradio_app_NativePlaylist_scan" in line and " UND " not in line
+                       for line in symbols.splitlines())
+        if leaked or not jni or not playlist:
             raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 

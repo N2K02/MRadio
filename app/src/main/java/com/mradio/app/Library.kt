@@ -514,7 +514,8 @@ object Library {
         val current = _stations.value
         val custom = current.filterNot { it.builtIn }
         val existing = custom.flatMap { it.streams }.toSet()
-        val fresh = PlaylistImportPolicy.plan(content, existing, custom.size, ::hostWithoutCredentials)
+        val fresh = PlaylistImportPolicy.plan(content, existing, custom.size, ::hostWithoutCredentials,
+            onNative = { android.util.Log.i("MRadio-Rust", "RUST_PLAYLIST_PRODUCTION_SCAN_OK") })
         if (fresh.isEmpty()) return 0
         val imported = fresh.map { entry ->
             Station(

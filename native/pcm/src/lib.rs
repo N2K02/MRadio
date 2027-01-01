@@ -3,6 +3,7 @@
 //! thread, network, native handle or platform audio effects.
 #![cfg_attr(feature="lean",no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
+mod playlist;
 const MAX_BYTES: usize=1_048_576;
 const STATE: usize=9;
 #[cfg(feature="lean")]

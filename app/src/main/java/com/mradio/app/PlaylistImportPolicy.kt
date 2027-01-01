@@ -19,26 +19,40 @@ internal object PlaylistImportPolicy {
         existingUrls: Set<String>,
         currentStations: Int,
         hostWithoutCredentials: (String) -> String?,
+        onNative: () -> Unit = {},
+        useNative: Boolean = true,
     ): List<Entry> {
         require(content.length <= BoundedRadioInput.LOCAL_PLAYLIST_BYTES) { "Playlist is too large" }
         val entries = mutableListOf<Entry>()
-        var upcomingName: String? = null
-        content.removePrefix("\uFEFF").lineSequence().forEach { raw ->
-            val line = raw.trim()
-            if (line.startsWith("#EXTINF:", true)) {
-                upcomingName = line.substringAfter(',', "").trim().take(100).ifBlank { null }
-            } else if (line.isNotEmpty() && !line.startsWith("#")) {
-                require(entries.size < MAX_STATIONS) { "Too many stations in playlist" }
-                val host = validatedHost(line, hostWithoutCredentials)
-                val title = upcomingName ?: host.take(100)
-                require(title.length in 1..100) { "Enter a station name (up to 100 characters)" }
-                entries.add(Entry(title, line))
-                upcomingName = null
+        fun add(line: String, name: String?) {
+            require(entries.size < MAX_STATIONS) { "Too many stations in playlist" }
+            val host = validatedHost(line, hostWithoutCredentials)
+            val title = name ?: host.take(100)
+            require(title.length in 1..100) { "Enter a station name (up to 100 characters)" }
+            entries.add(Entry(title, line))
+        }
+        val spans = if (useNative) NativePlaylist.offsets(content) else null
+        if (spans != null) {
+            for (i in spans.indices step 4) {
+                val name = if (spans[i] < 0) null else content.substring(spans[i], spans[i+1])
+                add(content.substring(spans[i+2], spans[i+3]), name)
+            }
+        } else {
+            var upcomingName: String? = null
+            content.removePrefix("\uFEFF").lineSequence().forEach { raw ->
+                val line = raw.trim()
+                if (line.startsWith("#EXTINF:", true)) {
+                    upcomingName = line.substringAfter(',', "").trim().take(100).ifBlank { null }
+                } else if (line.isNotEmpty() && !line.startsWith("#")) {
+                    add(line, upcomingName)
+                    upcomingName = null
+                }
             }
         }
         val seen = existingUrls.toMutableSet()
         val fresh = entries.filter { seen.add(it.url) }
         require(currentStations + fresh.size <= MAX_STATIONS) { "Custom station limit reached" }
+        if (spans != null) onNative()
         return fresh
     }
 

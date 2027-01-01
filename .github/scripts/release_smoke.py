@@ -308,6 +308,8 @@ def check_playlist_import(fixture):
     import_playlist(VALID_PLAYLIST_NAME)
     wait_for_text(["Imported 2 stations"], [DUPLICATE_NAME, PARTIAL_NAME],
                   "Valid playlist imports two distinct ordered stations")
+    if "RUST_PLAYLIST_PRODUCTION_SCAN_OK" not in adb("logcat", "-d", "-s", "MRadio-Rust", check=False):
+        raise AssertionError("Expected actual release native playlist scan marker")
     wait_for(FIRST_NAME, scroll=True)
     wait_for(SECOND_NAME, scroll=True)
     screenshot("95-playlist-imported")
