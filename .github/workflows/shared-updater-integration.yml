@@ -21,6 +21,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-rust-pcm
+        with:
+          host-parity: 'true'
       - uses: gradle/actions/setup-gradle@v6
       - name: Build and test live shared updater
         env:
@@ -42,6 +45,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-rust-pcm
+        with:
+          host-parity: 'true'
       - uses: gradle/actions/setup-gradle@v6
       - name: Compile against private updater package
         env:

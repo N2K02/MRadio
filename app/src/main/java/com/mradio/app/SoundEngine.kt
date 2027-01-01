@@ -26,6 +26,12 @@ class SoundEngine {
         reset()
     }
 
+    internal fun snapshot(s:FloatArray) {
+        normalizer.snapshot(s); s[5]=guardGain; s[6]=releaseStep; s[7]=mixStep; s[8]=mix
+    }
+
+    internal fun restore(s:FloatArray) { normalizer.restore(s); guardGain=s[5]; mix=s[8] }
+
     fun reset() {
         normalizer.reset()
         guardGain = 1f

@@ -453,6 +453,10 @@ def run(fixture):
         raise AssertionError("Radio was not continuously in Android's started-audio state")
     tap("Quit")
     assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    pcm_logs = adb("logcat", "-d", "-s", "MRADIO-PCM", check=False)
+    if "RUST_PCM_PRODUCTION_BUFFER_OK" not in pcm_logs:
+        raise AssertionError("Running minified fixture did not process actual PCM through Rust")
+    record(OUT,"rust-pcm",{"native":True})
     check_playlist_import(fixture)
     print("Release smoke test passed")
 

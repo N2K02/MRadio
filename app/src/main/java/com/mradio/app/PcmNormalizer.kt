@@ -4,7 +4,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /** Frame assembly and linked PCM gain; independent of Android for regression tests. */
-internal class PcmNormalizer {
+internal class PcmNormalizer(private val useNative:Boolean=true) {
+    private val nativeState=FloatArray(9)
+    var nativeProcessed=false
+        private set
     private val engine = SoundEngine()
     private val partial = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder())
 
@@ -40,7 +43,18 @@ internal class PcmNormalizer {
             if (engine.bypass) {
                 val count = inputBuffer.remaining() / frameBytes * frameBytes
                 copyBytes(inputBuffer, out, count)
-            } else renderFrame(inputBuffer, out, mono, isFloat, frameBytes)
+            } else {
+                val count=minOf(inputBuffer.remaining(),NativePcm.MAX_BYTES)/frameBytes*frameBytes
+                if(useNative && NativePcm.process(inputBuffer,out,count,channels,isFloat,settings.normalizeVolume,engine,nativeState)) {
+                    nativeProcessed=true
+                } else {
+                    val until=inputBuffer.position()+count
+                    while(inputBuffer.position()<until) {
+                        if(engine.bypass) copyBytes(inputBuffer,out,until-inputBuffer.position())
+                        else renderFrame(inputBuffer,out,mono,isFloat,frameBytes)
+                    }
+                }
+            }
         }
         copyBytes(inputBuffer, partial, inputBuffer.remaining())
     }

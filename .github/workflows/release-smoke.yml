@@ -24,6 +24,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-rust-pcm
+        with:
+          host-parity: 'true'
       - uses: gradle/actions/setup-gradle@v6
       - name: Test the local audio fixture
         run: python3 -m unittest discover -s .github/scripts -p test_smoke_fixture.py
@@ -49,6 +52,7 @@ jobs:
           "$BT/zipalign" -c -P 16 4 "$smoke/new.apk"
           python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
           python3 .github/scripts/verify-networkcore-apk.py "$smoke/new.apk"
+          python3 .github/scripts/verify-pcm-apk.py "$smoke/new.apk"
           ls -l "$smoke"/*.apk
       - name: Test reliability helpers
         run: python3 -m unittest discover -s .github/scripts -p test_reliability.py

@@ -23,6 +23,12 @@ internal class LoudnessNormalizer(sampleRate: Int) {
     private var meanSquare = 0f
     private var gain = 1f
 
+    internal fun snapshot(s:FloatArray) {
+        s[0]=meanSquare; s[1]=gain; s[2]=levelStep; s[3]=reduceStep; s[4]=boostStep
+    }
+
+    internal fun restore(s:FloatArray) { meanSquare=s[0]; gain=s[1] }
+
     fun reset() {
         meanSquare = 0f
         gain = 1f

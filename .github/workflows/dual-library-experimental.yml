@@ -17,6 +17,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: ./.github/actions/setup-rust-pcm
+        with:
+          host-parity: 'true'
       - uses: gradle/actions/setup-gradle@v6
       - name: Compile both private libraries and run app tests
         env:

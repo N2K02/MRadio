@@ -1,3 +1,10 @@
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.LocalState
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import javax.inject.Inject
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -17,6 +24,14 @@ val appVersionSuffix = (findProperty("appVersionSuffix") as String?) ?: ""
 android {
     namespace = "com.mradio.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "28.2.13676358"
+    testOptions.unitTests.all {
+        System.getenv("MRADIO_PCM_HOST_LIBS")?.let { nativeDir ->
+            it.systemProperty("java.library.path", nativeDir)
+            it.systemProperty("mradio.requireNativePcm", "true")
+            it.testLogging.showStandardStreams = true
+        }
+    }
 
     defaultConfig {
         applicationId = "com.mradio.app"
@@ -38,6 +53,9 @@ android {
             // Left unsigned here: CI signs it with the private key (see .github/workflows/build.yml).
         }
     }
+
+    // Preserve notices for compiler-builtins and Rust core.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("licenses"))
 
     // Compile the optional shared-updater adapter only in explicit integration builds.
     sourceSets.getByName("main").java {
@@ -214,4 +232,44 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyExperimentalUpdaterArtifact)
+}
+
+// Compile all Android ABIs into each variant's generated source directory.
+// AGP 9+ disallows Provider values in AndroidSourceSet: the Variant API wires
+// the typed task output directly to native packaging (and Studio's generated
+// read-only source view). Separate Cargo targets avoid cross-variant races.
+abstract class BuildRustPcmTask : DefaultTask() {
+    @get:Internal abstract val sourceRoot: DirectoryProperty
+    @get:Internal abstract val sdkRoot: DirectoryProperty
+    @get:LocalState abstract val cargoTarget: DirectoryProperty
+    @get:OutputDirectory abstract val jniOutput: DirectoryProperty
+    @get:Inject abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun compileNative() {
+        val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+        execOperations.exec {
+            commandLine(python, sourceRoot.file("build.py").get().asFile.absolutePath,
+                "--android-sdk", sdkRoot.get().asFile.absolutePath,
+                "--output", jniOutput.get().asFile.absolutePath,
+                "--target-dir", cargoTarget.get().asFile.absolutePath)
+        }.assertNormalExitValue()
+    }
+}
+val rustPcmRoot = rootProject.layout.projectDirectory.dir("native/pcm")
+val sdkDir = androidComponents.sdkComponents.sdkDirectory
+androidComponents.onVariants { variant ->
+    val variantName = variant.name
+    val task = tasks.register<BuildRustPcmTask>("build${variantName.replaceFirstChar { it.uppercaseChar() }}RustPcm") {
+        group = "build"
+        description = "Build pinned Rust PCM for ${variantName}'s four Android ABIs"
+        sourceRoot.set(rustPcmRoot)
+        sdkRoot.set(sdkDir)
+        cargoTarget.set(layout.buildDirectory.dir("rustPcmTarget/${variantName}"))
+        jniOutput.set(layout.buildDirectory.dir("generated/rustPcm/${variantName}/jniLibs"))
+        inputs.files(fileTree(rustPcmRoot) {
+            include("src/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "bridge.c", "build.py")
+        })
+    }
+    requireNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(task, BuildRustPcmTask::jniOutput)
 }

@@ -48,6 +48,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - uses: ./.github/actions/setup-rust-pcm
+        with:
+          host-parity: 'true'
       - name: Configure APK build channel
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
@@ -213,6 +216,7 @@ jobs:
           "$BT/zipalign" -c -P 16 4 "$APK_NAME.apk" || exit 1
           python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
           python3 .github/scripts/verify-networkcore-apk.py "$APK_NAME.apk" || exit 1
+          python3 .github/scripts/verify-pcm-apk.py "$APK_NAME.apk" || exit 1
           BADGING=$("$BT/aapt2" dump badging "$APK_NAME.apk") || exit 1
           bash .github/scripts/release-version-contract.sh verify "$BADGING" || exit 1
 
