@@ -78,3 +78,62 @@ JNIEXPORT jintArray JNICALL Java_com_mradio_app_DirectoryRecords_project(
     if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,offsets);
     return result;
 }
+
+// Batch locally learned numeric weights: no station IDs or audio content.
+extern uint8_t mradio_habit_predict(const double*,const int32_t*,size_t,size_t,uint8_t,double*);
+JNIEXPORT jdoubleArray JNICALL Java_com_mradio_app_NativeListeningModel_predictNative(
+    JNIEnv*env,jobject self,jdoubleArray rows,jintArray eligible,jint hour,jboolean weekend){
+    (void)self;
+    if(!rows||!eligible||hour<0||hour>=24)return NULL;
+    jsize n=(*env)->GetArrayLength(env,eligible);
+    if(n<1||n>41||(*env)->GetArrayLength(env,rows)!=n*48)return NULL;
+    double values[41*48],out[2];int32_t mask[41];
+    (*env)->GetDoubleArrayRegion(env,rows,0,n*48,values);
+    (*env)->GetIntArrayRegion(env,eligible,0,n,mask);
+    if((*env)->ExceptionCheck(env)||!mradio_habit_predict(values,mask,n,hour,weekend!=JNI_FALSE,out))return NULL;
+    jdoubleArray result=(*env)->NewDoubleArray(env,2);
+    if(result)(*env)->SetDoubleArrayRegion(env,result,0,2,out);
+    return result;
+}
+extern int32_t mradio_habit_learn(double*,size_t,size_t,size_t,double,double,uint8_t,int32_t*);
+JNIEXPORT jintArray JNICALL Java_com_mradio_app_NativeListeningModel_learnNative(
+    JNIEnv*env,jobject self,jdoubleArray rows,jint count,jint target,jint slot,jdouble minutes,jdouble factor,jboolean fade){
+    (void)self;
+    if(!rows||count<=0||count>41||target<0||target>=count||slot<0||slot>=48||
+       (*env)->GetArrayLength(env,rows)!=count*48)return NULL;
+    double values[41*48];int32_t out[41];
+    (*env)->GetDoubleArrayRegion(env,rows,0,count*48,values);
+    if((*env)->ExceptionCheck(env))return NULL;
+    int32_t used=mradio_habit_learn(values,count,target,slot,minutes,factor,fade!=JNI_FALSE,out);
+    if(used<1||used>40)return NULL;
+    jintArray result=(*env)->NewIntArray(env,used);
+    if(!result)return NULL;
+    (*env)->SetIntArrayRegion(env,result,0,used,out);
+    if((*env)->ExceptionCheck(env))return NULL;
+    (*env)->SetDoubleArrayRegion(env,rows,0,count*48,values);
+    return (*env)->ExceptionCheck(env)?NULL:result;
+}
+
+extern int32_t mradio_station_filter(const uint16_t*,size_t,const int32_t*,const int32_t*,size_t,const uint16_t*,size_t,int32_t*);
+JNIEXPORT jintArray JNICALL Java_com_mradio_app_NativeStationIndex_filterNative(
+    JNIEnv*env,jobject self,jstring tags,jintArray offsets,jintArray exclude,jstring genre){
+    (void)self;
+    if(!tags||!offsets||!exclude||!genre)return NULL;
+    jsize n=(*env)->GetArrayLength(env,exclude);
+    jsize len=(*env)->GetStringLength(env,tags),g=(*env)->GetStringLength(env,genre);
+    if(n<1||n>4096||len>1048576||g>128||(*env)->GetArrayLength(env,offsets)!=n+1)return NULL;
+    int32_t index[4097],skip[4096],out[4096];
+    (*env)->GetIntArrayRegion(env,offsets,0,n+1,index);
+    (*env)->GetIntArrayRegion(env,exclude,0,n,skip);
+    if((*env)->ExceptionCheck(env))return NULL;
+    const jchar* t=(*env)->GetStringChars(env,tags,NULL);
+    if(!t)return NULL;
+    const jchar* q=(*env)->GetStringChars(env,genre,NULL);
+    if(!q){(*env)->ReleaseStringChars(env,tags,t);return NULL;}
+    int32_t used=mradio_station_filter((const uint16_t*)t,len,index,skip,n,(const uint16_t*)q,g,out);
+    (*env)->ReleaseStringChars(env,genre,q);(*env)->ReleaseStringChars(env,tags,t);
+    if(used<0||used>n)return NULL;
+    jintArray result=(*env)->NewIntArray(env,used);
+    if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,out);
+    return result;
+}

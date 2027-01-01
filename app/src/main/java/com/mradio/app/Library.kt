@@ -156,6 +156,7 @@ object Library {
     @Synchronized
     fun init(context: Context) {
         if (initialized) return
+        NativeStationIndex.verified()
         prefs = context.applicationContext.getSharedPreferences("mradio", Context.MODE_PRIVATE)
         val oldHearts = prefs.getStringSet("favourites", emptySet())?.toSet() ?: emptySet()
         _broken.value = runCatching {

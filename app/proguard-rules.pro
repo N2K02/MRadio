@@ -9,3 +9,6 @@
 -keep class com.mradio.app.NativePlaylist { *; }
 -keep class com.mradio.app.DirectoryRecords { *; }
 -keep class com.mradio.app.DirectoryRecords$Companion { *; }
+
+-keep class com.mradio.app.NativeListeningModel { *; }
+-keep class com.mradio.app.NativeStationIndex { *; }

@@ -541,6 +541,10 @@ def run(fixture):
     if "RUST_PCM_PRODUCTION_BUFFER_OK" not in pcm_logs:
         raise AssertionError("Running minified fixture did not process actual PCM through Rust")
     record(OUT,"rust-pcm",{"native":True})
+    habit_logs = adb("logcat", "-d", "-s", "MRADIO-HABITS", check=False)
+    for marker in ["RUST_LISTENING_MODEL_PARITY_OK", "RUST_LISTENING_MODEL_PRODUCTION_OK", "RUST_STATION_INDEX_PARITY_OK"]:
+        if marker not in habit_logs:
+            raise AssertionError("Missing verified Rust radio behavior: " + marker)
     check_playlist_import(fixture)
     print("Release smoke test passed")
 
