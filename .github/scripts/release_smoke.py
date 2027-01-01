@@ -412,7 +412,7 @@ def save_diagnostics(name):
 
 
 def status_bar_contrast(raw, dark):
-    """Raw Android screencap pixels: real upper-left status clock, not player content."""
+    """Actual Android system clock contrast, allowing translucent gray glyphs."""
     import struct
     if len(raw) < 12:
         raise ValueError("missing raw screenshot")
@@ -420,13 +420,28 @@ def status_bar_contrast(raw, dark):
     header = len(raw) - width * height * 4
     if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
         raise ValueError("unexpected raw screenshot layout")
-    # Status-bar height on the emulator scales with density; this upper-left
-    # crop excludes the navigation/mini-player and nearly all app app-bar text.
-    levels = sorted(sum(raw[header + (y * width + x) * 4:header + (y * width + x) * 4 + 3]) // 3
+    # Android renders system glyphs with opacity; an accessible dark-gray
+    # clock is not supposed to be pure black. Measure relative luminance
+    # using WCAG contrast rather than requiring fixed RGB values.
+    def channel(value):
+        v = value / 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    lut = tuple(channel(i) for i in range(256))
+    def lum(offset):
+        r, g, b = raw[offset:offset+3]
+        if fmt == 5:  # BGRA_8888
+            r, b = b, r
+        return .2126 * lut[r] + .7152 * lut[g] + .0722 * lut[b]
+    levels = sorted(lum(header + (y * width + x) * 4)
                     for y in range(height // 25) for x in range(width // 5))
     background = levels[len(levels) // 2]
-    marks = sum(value >= 195 for value in levels) if dark else sum(value <= 65 for value in levels)
-    return (background <= 90 if dark else background >= 165) and marks >= max(25, width * height // 80000)
+    if dark:
+        marks = sum((v + .05) / (background + .05) >= 4.5 for v in levels)
+    else:
+        marks = sum((background + .05) / (v + .05) >= 4.5 for v in levels)
+    return (background <= .11 if dark else background >= .37) and marks >= max(25, width * height // 80000)
+
+
 
 def assert_status_bar_contrast(dark):
     deadline = time.monotonic() + 20
@@ -434,9 +449,27 @@ def assert_status_bar_contrast(dark):
         if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
             return
         time.sleep(1)
+    screenshot("status-contrast-failure-" + ("dark" if dark else "light"))
     raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
 
+def verify_status_bar_fixture():
+    import struct
+    width, height = 300, 500
+    def fixture(bg, ink):
+        pixels = bytearray(bytes((bg,bg,bg,255)) * (width * height))
+        for y in range(3, 13):
+            for x in range(3, 23):
+                start = (y * width + x) * 4
+                pixels[start:start+4] = bytes((ink,ink,ink,255))
+        return struct.pack("<IIII", width, height, 1, 0) + pixels
+    assert status_bar_contrast(fixture(16, 245), True)
+    assert status_bar_contrast(fixture(249, 100), False)
+    assert not status_bar_contrast(fixture(249, 160), False)
+    assert not status_bar_contrast(fixture(16, 16), True)
+
+
 def run(fixture):
+    verify_status_bar_fixture()
     adb("wait-for-device")
     # A slow emulator can report its own launcher as not responding and cover the app with a dialog.
     # Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
