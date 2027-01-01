@@ -72,9 +72,18 @@ def nodes():
 
 
 def find(label):
-    matches = [n for n in nodes() if label in (n.get("text"), n.get("content-desc"))]
-    # The bottom bar and the header can share a word; the last match is the one in the bar.
-    return matches[-1] if matches else None
+    shown = nodes()
+    matches = [n for n in shown if label in (n.get("text"), n.get("content-desc"))]
+    # The bottom bar and the header can share a word; the last exact match is the one in the bar.
+    if matches:
+        return matches[-1]
+    # Shared grouped rows merge title/supporting text into a single accessible action.
+    # Accept an exact title at the start of the merged label, never an arbitrary substring.
+    merged = [n for n in shown if n.get("clickable") == "true" and n.get("enabled") == "true"
+              and any(any(value.startswith(label + separator) for separator in (", ", "\n", "; "))
+                      for child in n.iter("node")
+                      for value in (child.get("text", ""), child.get("content-desc", "")))]
+    return merged[0] if len(merged) == 1 else None
 
 
 def center(node):
@@ -184,11 +193,18 @@ def tap(label):
 def check_dashboard_controls():
     """Exercise the shared compact switch and real statistics page in the R8 app."""
     tap("Settings")
+    wait_for_text(["Listening", "Library", "App"], [], "Shared grouped Settings")
+    screenshot("dashboard-settings-grouped")
     tap("Playback & audio")
     wait_for("Normalize station volume", scroll=True)
     def switch():
-        return next((n for n in nodes() if n.get("checkable") == "true" and
-                     n.get("content-desc") == "Normalize station volume"), None)
+        controls = [n for n in nodes() if n.get("checkable") == "true" and
+                    n.get("clickable") == "true" and any(
+                        "Normalize station volume" in (child.get("text", "") + " " + child.get("content-desc", ""))
+                        for child in n.iter("node"))]
+        if len(controls) > 1:
+            raise AssertionError("Grouped normalize switch has duplicate actionable controls")
+        return controls[0] if controls else None
     initial = switch()
     if initial is None:
         raise AssertionError("Labelled compact normalize switch missing")
@@ -210,6 +226,24 @@ def check_dashboard_controls():
     tap("Listening statistics")
     wait_for_text(["Listening time", "Wi-Fi · estimated", "Mobile data · estimated"], [], "Real listening metric grid")
     screenshot("dashboard-listening-metrics")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("About & updates")
+    wait_for_text(["Experimental updates"], [], "Real shared updater grouped route")
+    screenshot("dashboard-updates")
+    # Existing public-release metadata request uses the new bounded Rust scanner.
+    # The marker is emitted only after actual successful native input validation.
+    pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
+    active = False
+    for _ in range(12):
+        logs = adb("logcat", "-d", "--pid", pid[0], "-s", "N2K02Updater:I", check=False) if pid else ""
+        active = ("Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs)
+        if active:
+            break
+        time.sleep(2)
+    record(OUT, "updater-native-metadata", {"rust": active})
+    if not active:
+        raise AssertionError("Running release updater did not prove Rust metadata scan through the real update page")
     tap("Home")
 
 
@@ -467,6 +501,9 @@ def run(fixture):
         capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Search","Settings","Quit"], ("Home", "mRadio"))
         tap("Settings")
         capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Search","Settings","Quit"], ("Settings", "mRadio"))
+        tap("Radio alarm")
+        wait_for_text(["Alarm station", "Repeat"], [], "Large grouped alarm controls")
+        capture_layout(adb, shell, PACKAGE, OUT, "94-dark-large-alarm", ["Home","Search","Settings","Quit"], ("Radio alarm", "mRadio"))
         tap("Home")
     finally:
         shell("settings put system font_scale 1.0")
@@ -507,4 +544,3 @@ if __name__ == "__main__":
             except (Exception, SystemExit) as err:
                 print(f"Could not collect failure diagnostics: {err}")
             raise
-

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Verify the pinned ARNE JNI entry set and 16 KB Android ELF alignment."""
+"""Verify pinned ARNE and updater metadata JNI entry sets and 16 KB ELF alignment."""
 import struct
 import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
-LIB = "libn2k02_network_jni.so"
+LIBS = ("libn2k02_network_jni.so", "libn2k02_updater_metadata.so")
 
 
 def verify_elf(data, abi):
@@ -40,14 +40,15 @@ def verify_elf(data, abi):
 
 
 def verify_apk(path):
-    expected = {f"lib/{abi}/{LIB}" for abi in ABIS}
     with zipfile.ZipFile(path) as apk:
-        entries = [n for n in apk.namelist() if n.endswith(f"/{LIB}")]
-        if set(entries) != expected or len(entries) != len(expected):
-            raise ValueError(f"Wrong ARNE JNI entries: {entries}")
-        for abi in ABIS:
-            verify_elf(apk.read(f"lib/{abi}/{LIB}"), abi)
-    print("ARNE JNI: all four ABIs present and all ELFs are 16 KB aligned")
+        for lib in LIBS:
+            expected = {f"lib/{abi}/{lib}" for abi in ABIS}
+            entries = [n for n in apk.namelist() if n.endswith(f"/{lib}")]
+            if set(entries) != expected or len(entries) != len(expected):
+                raise ValueError(f"Wrong {lib} JNI entries: {entries}")
+            for abi in ABIS:
+                verify_elf(apk.read(f"lib/{abi}/{lib}"), abi)
+            print(f"{lib}: all four ABIs present and all ELFs are 16 KB aligned")
 
 
 if __name__ == "__main__":

@@ -1375,14 +1375,14 @@ internal fun StationBadge(station: Station, spinning: Boolean, size: Int = 52) {
     }
     Box(
         Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp))
-            .background(Color.White),
+            .background(if (logo == null) scheme.secondaryContainer else Color.White),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             initials(station.name),
             style = if (size >= 100) MaterialTheme.typography.displayMedium
                 else MaterialTheme.typography.titleMedium,
-            color = Color(0xFF235A91),
+            color = if (logo == null) scheme.onSecondaryContainer else Color(0xFF235A91),
             fontWeight = FontWeight.Bold,
         )
         logo?.let { url ->
@@ -1405,9 +1405,9 @@ internal fun PlaybackStatusDot(playing: Boolean, failed: Boolean) {
         else -> "Paused"
     }
     val color = when {
-        failed -> Color(0xFFEF5350)
-        playing -> Color(0xFF4CAF50)
-        else -> Color(0xFFFFA726)
+        failed -> N2K02DashboardTone.ERROR.uiAccent
+        playing -> N2K02DashboardTone.GOOD.uiAccent
+        else -> N2K02DashboardTone.WARN.uiAccent
     }
     // Only animate during active playback, and honor Android's reduced-motion setting.
     val animationsEnabled = android.provider.Settings.Global.getFloat(

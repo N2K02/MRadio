@@ -16,12 +16,16 @@ class DashboardVisualContractTest {
         assertTrue(home.contains("playOrPause(current, emptyList())"))
         assertTrue(home.contains("StationCommands.PREVIOUS") && home.contains("StationCommands.NEXT"))
         val settings=source("RadioSettings")
-        assertTrue(settings.contains("accessibilityLabel = \"Normalize station volume\""))
+        assertTrue(settings.contains("N2K02SettingsToggleRow(title = \"Normalize station volume\""))
         assertTrue(settings.contains("SoundFx.update { it.copy(normalizeVolume = enabled) }"))
         val stats=settings.substringAfter("current == SettingsDestination.STATISTICS").substringBefore("dev.n2k02.updater.N2K02UpdateScreen")
         assertTrue(stats.contains("N2K02DashboardMetricGrid"))
         assertTrue(stats.contains("usage(listeningStats.wifiEstimatedBytes)") && stats.contains("usage(listeningStats.mobileEstimatedBytes)"))
         assertTrue(stats.contains("not measured bytes"))
-        assertTrue(settings.contains("heightIn(min = 48.dp)"))
+        assertTrue(settings.contains("N2K02SettingsGroup(title = \"Audio\")"))
+        assertTrue(settings.contains("checked = soundSettings.normalizeVolume"))
+        assertTrue(settings.contains("FlowRow(")) // wrapping alarm choices at large font
+        assertTrue(settings.contains("ListItemDefaults.colors(containerColor = Color.Transparent)"))
+        assertFalse(settings.contains("DashboardSettingLink("))
     }
 }
