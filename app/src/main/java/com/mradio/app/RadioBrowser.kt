@@ -112,22 +112,22 @@ object RadioBrowser {
      * last check OK, then higher bitrate, then HTTPS.
      */
     internal fun parse(a: DirectoryRecords): List<Station> {
-        val raws = a.objects().mapNotNull { o ->
-            val url = o.optString("url_resolved").ifBlank { o.optString("url") }.trim()
-            val name = o.optString("name").trim()
+        val raws = a.stationRows().mapNotNull { o ->
+            val url = o.text(3).ifBlank { o.text(2) }.trim()
+            val name = o.text(1).trim()
             if (url.isEmpty() || name.isEmpty() || !url.startsWith("http")) return@mapNotNull null
             if (hidden.any { normalizeName(name).contains(it) }) return@mapNotNull null
-            val score = (if (o.optInt("lastcheckok") == 1) 1000 else 0) +
-                o.optInt("bitrate").coerceIn(0, 320) +
+            val score = (if (o.number(8) == 1) 1000 else 0) +
+                o.number(9).coerceIn(0, 320) +
                 (if (url.startsWith("https")) 40 else 0)
             Raw(
-                uuid = o.optString("stationuuid"),
+                uuid = o.text(0),
                 name = name,
                 url = url,
-                favicon = o.optString("favicon").trim(),
-                tags = o.optString("tags"),
-                country = o.optString("countrycode"),
-                state = o.optString("state"),
+                favicon = o.text(4).trim(),
+                tags = o.text(5),
+                country = o.text(6),
+                state = o.text(7),
                 score = score,
             )
         }
@@ -162,7 +162,7 @@ object RadioBrowser {
     private fun servers(): List<String> {
         hosts?.let { return it }
         val found = runCatching {
-            val a = DirectoryRecords.parse(fetch("https://all.api.radio-browser.info/json/servers"), stationFieldsOnly = true)
+            val a = DirectoryRecords.parse(fetch("https://all.api.radio-browser.info/json/servers"))
             a.objects().map { it.optString("name") }.toList()
                 .filter { it.isNotBlank() }.distinct().shuffled()
         }.getOrDefault(emptyList())

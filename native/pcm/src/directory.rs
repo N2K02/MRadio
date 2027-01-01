@@ -111,6 +111,19 @@ const PROJECTION_STRIDE:usize=1+KEYS.len()*2;
 fn field_name(key:&[u16],name:&[u8])->bool {
     key.len()==name.len() && key.iter().zip(name).all(|(&c,&n)|c==u16::from(n))
 }
+// Exact canonical JSON integers only; coercions and out-of-range values
+// deliberately go through the platform JSON parser.
+fn scalar_int(s:&[u16])->Option<i32>{
+    let negative=s.first()==Some(&45);
+    let digits=if negative{&s[1..]}else{s};
+    if digits.is_empty()||digits.len()>10{return None;}
+    let mut value=0i64;
+    for &c in digits{
+        if !(48..=57).contains(&c){return None;}
+        value=value*10+i64::from(c-48);
+    }
+    i32::try_from(if negative{-value}else{value}).ok()
+}
 fn projected(s:&[u16],out:&mut[i32])->Option<usize> {
     let mut r=Reader{s,i:0};r.ws();if !r.take(b'['){return None;}
     r.ws();let mut count=0;
@@ -118,7 +131,8 @@ fn projected(s:&[u16],out:&mut[i32])->Option<usize> {
         loop {
             r.ws();let row=out.get_mut(count*PROJECTION_STRIDE..(count+1)*PROJECTION_STRIDE)?;
             if !r.take(b'{'){return None;}
-            r.ws();let mut seen=[(0usize,0usize);64];let mut keys=0;let mut fields=0;
+            row.fill(0);
+            r.ws();let mut seen=[(0usize,0usize);64];let mut keys=0;let mut mask=0i32;
             if !r.take(b'}') {
                 loop {
                     r.ws();let start=r.i;r.string()?;let end=r.i;
@@ -129,14 +143,23 @@ fn projected(s:&[u16],out:&mut[i32])->Option<usize> {
                     // Preserve full Android/Maven JSON behavior for complex
                     // values; common station directory fields are scalar.
                     if matches!(r.peek(),Some(91|123)){return None;}
+                    let value=r.i;
                     r.value(1)?;
-                    if KEYS.iter().any(|name|field_name(key,name)) {
-                        row[1+fields*2]=start as i32;row[2+fields*2]=r.i as i32;fields+=1;
+                    if let Some(field)=KEYS.iter().position(|name|field_name(key,name)) {
+                        let at=1+field*2;
+                        if field<8{
+                            if s[value]!=34{return None;}
+                            row[at]=value as i32;row[at+1]=r.i as i32;
+                            if s[value..r.i].contains(&92){mask|=1<<(10+field);}
+                        }else{
+                            row[at]=scalar_int(&s[value..r.i])?;
+                        }
+                        mask|=1<<field;
                     }
                     r.ws();if r.take(b'}'){break;}if !r.take(b','){return None;}
                 }
             }
-            row[0]=fields as i32;count+=1;r.ws();
+            row[0]=mask;count+=1;r.ws();
             if r.take(b']'){break;}if !r.take(b','){return None;}
         }
     }
@@ -172,9 +195,20 @@ mod tests{
         let s:Vec<_>=r#"[{"ignored":"mass","name":"Café","bitrate":128,"x":null},{}]"#.encode_utf16().collect();
         let mut out=[0;42];
         assert_eq!(projected(&s,&mut out),Some(42));
-        assert_eq!(out[0],2);assert_eq!(out[21],0);
-        assert_eq!(String::from_utf16(&s[out[1] as usize..out[2] as usize]).unwrap(),r#""name":"Café""#);
+        assert_eq!(out[0],(1<<1)|(1<<9));assert_eq!(out[21],0);
+        assert_eq!(String::from_utf16(&s[out[3] as usize..out[4] as usize]).unwrap(),r#""Café""#);
+        assert_eq!(out[19],128);assert_eq!(out[20],0);
         for input in [r#"[{"name":"a","name":"b"}]"#, r#"[{"\u006eame":"a"}]"#, r#"[{"x":{}}]"#] {
+            assert!(projected(&input.encode_utf16().collect::<Vec<_>>(),&mut out).is_none());
+        }
+    }
+    #[test]fn projection_integer_and_string_types(){
+        let mut out=[0;21];
+        for (input,value) in [(r#"[{"bitrate":-2147483648}]"#,i32::MIN),(r#"[{"bitrate":2147483647}]"#,i32::MAX)] {
+            assert_eq!(projected(&input.encode_utf16().collect::<Vec<_>>(),&mut out),Some(21));
+            assert_eq!(out[19],value);
+        }
+        for input in [r#"[{"bitrate":2147483648}]"#,r#"[{"bitrate":"128"}]"#,r#"[{"bitrate":1.5}]"#,r#"[{"name":null}]"#,r#"[{"name":true}]"#] {
             assert!(projected(&input.encode_utf16().collect::<Vec<_>>(),&mut out).is_none());
         }
     }

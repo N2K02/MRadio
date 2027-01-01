@@ -1,8 +1,8 @@
 ## Experimental
 
-- Changed: Shared HTTP and HTTPS stream links are scanned by the existing Rust engine.
-- Changed: Shared mRadio deep links use the same bounded native text scanner, with existing URL handling unchanged.
-- Added: Regression coverage for mixed-case links, punctuation, Unicode fallback and native/managed parity.
+- Improved: Rust validates station directory records and returns fixed scalar field offsets and integer values directly.
+- Changed: Station selection no longer reconstructs and reparses JSON objects on the supported native path.
+- Added: Regression tests for escaped text, missing fields, integer limits and noncanonical fallback.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.

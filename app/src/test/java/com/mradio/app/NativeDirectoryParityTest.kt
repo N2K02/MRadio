@@ -44,11 +44,27 @@ class NativeDirectoryParityTest {
             val content=fixture.toString()
             val projected=DirectoryRecords.parse(content,stationFieldsOnly=true)
             assertTrue(projected.native)
+            assertTrue(projected.directStationFields)
             assertEquals(RadioBrowser.parse(DirectoryRecords.parse(content,false)),RadioBrowser.parse(projected))
         }
         val stations=listOf(Station("one","Café",listOf("https://example.test/1")),Station("two","News",listOf("http://example.test/2")))
         val saved=JSONArray(stations.map{it.toJson()}).toString()
         assertEquals(stations,DirectoryRecords.parse(saved).objects().map { Station.fromJson(it) }.toList())
+    }
+
+    @Test fun directStationFieldsPreserveEscapesMissingFieldsAndPlatformCoercions() {
+        val canonical="""[{"url":"https:\/\/example.test\/stream","name":"A\u0020B \"quote\"","bitrate":2147483647,"lastcheckok":1},{"name":"Café🎵","url":"http://example.test/2","bitrate":-2147483648},{"name":"","url":"http://example.test/3"},{}]"""
+        val managed=RadioBrowser.parse(DirectoryRecords.parse(canonical,false))
+        val actual=DirectoryRecords.parse(canonical,stationFieldsOnly=true)
+        if(System.getProperty("mradio.requireNativePcm")=="true")assertTrue(actual.directStationFields)
+        assertEquals(managed,RadioBrowser.parse(actual))
+        for(raw in listOf("""{"name":null}""","""{"name":true}""","""{"name":12}""",
+            """{"bitrate":"128"}""","""{"bitrate":1.5}""","""{"bitrate":2147483648}""")){
+            val text="["+raw.dropLast(1)+""","url":"https://example.test"}]"""
+            val records=DirectoryRecords.parse(text,stationFieldsOnly=true)
+            assertFalse(records.directStationFields)
+            assertEquals(RadioBrowser.parse(DirectoryRecords.parse(text,false)),RadioBrowser.parse(records))
+        }
     }
 
     @Test fun malformedOrUnsupportedFallsBackWithoutPartialResults() {
