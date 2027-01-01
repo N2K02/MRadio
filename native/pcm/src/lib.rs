@@ -11,6 +11,15 @@ fn panic(_: &core::panic::PanicInfo<'_>)->! {
     extern "C" {fn abort()->!;}
     unsafe {abort()}
 }
+// Pinned core can retain a personality relocation on Android even with
+// panic=abort. This private static-link target must never unwind into JNI.
+#[cfg(feature="lean")]
+#[no_mangle]
+pub extern "C" fn rust_eh_personality()->! {
+    extern "C" {fn abort()->!;}
+    // SAFETY: abort cannot return or unwind across the native boundary.
+    unsafe {abort()}
+}
 fn valid(s:&[f32;STATE])->bool {
     s.iter().all(|n|n.is_finite()) &&
     (0.0..=1.0).contains(&s[0]) && (0.0..=4.0).contains(&s[1]) &&
