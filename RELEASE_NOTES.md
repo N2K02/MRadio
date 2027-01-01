@@ -1,5 +1,7 @@
 ## Experimental
 
+- Improved: Rust audio gain selects the PCM format once per block, preserving bit-exact output and bypass behavior.
+
 - Improved: Rust validates station directory records and returns fixed scalar field offsets and integer values directly.
 - Changed: Station selection no longer reconstructs and reparses JSON objects on the supported native path.
 - Added: Regression tests for escaped text, missing fields, integer limits and noncanonical fallback.

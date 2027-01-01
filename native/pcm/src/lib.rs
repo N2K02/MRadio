@@ -62,23 +62,49 @@ fn gain(s:&mut [f32;STATE],l:f32,r:f32,enabled:bool)->f32 {
     if !enabled && s[8]==0.0{s[0]=0.0;s[1]=1.0;s[5]=1.0;}
     result
 }
+// Dispatch once per block, not once per sample. Const parameters allow
+// fixed-width loads and stores and eliminate format/channel branches in the
+// hot loop. Keep arithmetic and gain state update order identical.
+#[inline]
+fn run_frames<const FRAME: usize, const CHANNELS: usize, const FLOAT: bool>(
+    input: &[u8], output: &mut [u8], enabled: bool, s: &mut [f32;STATE],
+) {
+    let bytes = if FLOAT { 4 } else { 2 };
+    let mut processed = 0;
+    for (a,b) in input.chunks_exact(FRAME).zip(output.chunks_exact_mut(FRAME)) {
+        if !enabled && s[8] == 0.0 { break; }
+        processed += FRAME;
+        let read = |at: usize| if FLOAT {
+            clean(f32::from_ne_bytes([a[at],a[at+1],a[at+2],a[at+3]]))
+        } else {
+            i16::from_ne_bytes([a[at],a[at+1]]) as f32 / 32768.0
+        };
+        let l = read(0);
+        let r = if CHANNELS == 1 { l } else { read(bytes) };
+        let g = gain(s,l,r,enabled);
+        if FLOAT {
+            b[..4].copy_from_slice(&(l*g).to_ne_bytes());
+            if CHANNELS == 2 { b[4..8].copy_from_slice(&(r*g).to_ne_bytes()); }
+        } else {
+            let q=|v:f32| ((v*32768.0) as i32).clamp(-32768,32767) as i16;
+            b[..2].copy_from_slice(&q(l*g).to_ne_bytes());
+            if CHANNELS == 2 { b[2..4].copy_from_slice(&q(r*g).to_ne_bytes()); }
+        }
+    }
+    // Exact bypass after fade-out, including non-finite float bit patterns.
+    output[processed..].copy_from_slice(&input[processed..]);
+}
 fn run(input:&[u8],output:&mut[u8],channels:usize,float:bool,enabled:bool,s:&mut[f32;STATE])->bool {
     if !(1..=2).contains(&channels)||input.len()!=output.len()||input.len()>MAX_BYTES||!valid(s){return false;}
     let bytes=if float{4}else{2}; let frame=bytes*channels;
     if input.len()%frame!=0{return false;}
-    for at in (0..input.len()).step_by(frame) {
-        if !enabled && s[8]==0.0 {output[at..].copy_from_slice(&input[at..]);break;}
-        let a=&input[at..at+frame];let b=&mut output[at..at+frame];
-        let read=|at:usize| if float {
-            clean(f32::from_ne_bytes([a[at],a[at+1],a[at+2],a[at+3]]))
-        }else{i16::from_ne_bytes([a[at],a[at+1]]) as f32/32768.0};
-        let l=read(0);let r=if channels==1{l}else{read(bytes)};
-        let g=gain(s,l,r,enabled);
-        let mut write=|at:usize,v:f32| {b[at..at+4].copy_from_slice(&v.to_ne_bytes());};
-        if float {write(0,l*g);if channels==2{write(bytes,r*g);}}
-        else {let q=|v:f32| ((v*32768.0) as i32).clamp(-32768,32767) as i16;
-            b[..2].copy_from_slice(&q(l*g).to_ne_bytes());
-            if channels==2{b[2..4].copy_from_slice(&q(r*g).to_ne_bytes());}}
+    if !enabled && s[8] == 0.0 { output.copy_from_slice(input); return true; }
+    match (channels,float) {
+        (1,false) => run_frames::<2,1,false>(input,output,enabled,s),
+        (2,false) => run_frames::<4,2,false>(input,output,enabled,s),
+        (1,true) => run_frames::<4,1,true>(input,output,enabled,s),
+        (2,true) => run_frames::<8,2,true>(input,output,enabled,s),
+        _ => return false,
     }
     true
 }
@@ -105,6 +131,48 @@ pub unsafe extern "C" fn mradio_pcm_process(input:*const u8,output:*mut u8,len:u
 mod tests{
     use super::*;
     fn state()->[f32;STATE]{[0.0,1.0,0.001,0.001,0.0001,1.0,0.001,0.1,1.0]}
+    fn run_reference(input:&[u8],output:&mut[u8],channels:usize,float:bool,enabled:bool,s:&mut[f32;STATE])->bool {
+        if !(1..=2).contains(&channels)||input.len()!=output.len()||input.len()>MAX_BYTES||!valid(s){return false;}
+        let bytes=if float{4}else{2}; let frame=bytes*channels;
+        if input.len()%frame!=0{return false;}
+        for at in (0..input.len()).step_by(frame) {
+            if !enabled && s[8]==0.0 {output[at..].copy_from_slice(&input[at..]);break;}
+            let a=&input[at..at+frame];let b=&mut output[at..at+frame];
+            let read=|at:usize| if float {
+                clean(f32::from_ne_bytes([a[at],a[at+1],a[at+2],a[at+3]]))
+            }else{i16::from_ne_bytes([a[at],a[at+1]]) as f32/32768.0};
+            let l=read(0);let r=if channels==1{l}else{read(bytes)};
+            let g=gain(s,l,r,enabled);
+            let mut write=|at:usize,v:f32| {b[at..at+4].copy_from_slice(&v.to_ne_bytes());};
+            if float {write(0,l*g);if channels==2{write(bytes,r*g);}}
+            else {let q=|v:f32| ((v*32768.0) as i32).clamp(-32768,32767) as i16;
+                b[..2].copy_from_slice(&q(l*g).to_ne_bytes());
+                if channels==2{b[2..4].copy_from_slice(&q(r*g).to_ne_bytes());}}
+        }
+        true
+    }
+        #[test]fn specialized_frames_match_original_bits_and_state(){
+        let mut rng=42u32;
+        for channels in [1,2] {
+            for float in [false,true] {
+                for initial_mix in [0.0,0.35,1.0] {
+                    let frame=channels*if float{4}else{2};
+                    let data:Vec<u8>=(0..frame*500).map(|_|{
+                        rng=rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        (rng>>24) as u8
+                    }).collect();
+                    let mut a=state();a[8]=initial_mix;let mut b=a;
+                    for enabled in [true,false,false,true,false] {
+                        let mut expected=vec![0;data.len()];let mut actual=expected.clone();
+                        assert!(run_reference(&data,&mut expected,channels,float,enabled,&mut a));
+                        assert!(run(&data,&mut actual,channels,float,enabled,&mut b));
+                        assert_eq!(expected,actual,"channels={channels} float={float} enabled={enabled}");
+                        assert_eq!(a.map(f32::to_bits),b.map(f32::to_bits));
+                    }
+                }
+            }
+        }
+    }
     #[test]fn malformed_does_not_mutate(){
         let mut s=state();let before=s;let mut out=[9u8;3];
         assert!(!run(&[1,2,3],&mut out,2,false,true,&mut s));
