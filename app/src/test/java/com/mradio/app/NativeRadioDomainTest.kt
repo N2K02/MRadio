@@ -15,7 +15,16 @@ class NativeRadioDomainTest {
             val id="fixture-${r.nextInt(60)}"; val ms=r.nextLong(1,300001)
             actual.learn(id,ms,at);expected.learnReference(id,ms,at)
             val a=JSONObject(actual.toJson());val b=JSONObject(expected.toJson())
-            assertTrue("checkpoint $i",a.similar(b))
+            assertEquals("day $i",b.getLong("day"),a.getLong("day"))
+            val actualStations=a.getJSONObject("stations")
+            val expectedStations=b.getJSONObject("stations")
+            val keys=actualStations.keys().asSequence().toSet()
+            assertEquals("stations $i",expectedStations.keys().asSequence().toSet(),keys)
+            for(key in keys){
+                val left=actualStations.getJSONArray(key);val right=expectedStations.getJSONArray(key)
+                assertEquals(right.length(),left.length())
+                for(slot in 0 until left.length())assertEquals("checkpoint $i / slot $slot",right.getDouble(slot),left.getDouble(slot),0.0)
+            }
             val pick=actual.predict(at,all);val ref=expected.predictReference(at,all)
             assertEquals(ref?.stationId,pick?.stationId)
             if(ref!=null)assertEquals(ref.confidence,pick!!.confidence,1e-12)
