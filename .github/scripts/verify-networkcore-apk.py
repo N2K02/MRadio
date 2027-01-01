@@ -7,7 +7,7 @@ import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
 LIBS = ("libn2k02_network_jni.so", "libn2k02_updater_metadata.so")
-# Exact staged signed-test AAR f5b2db900457 (artifact 18409442562).
+# Exact staged signed-test AAR 11a68d0c2f74 (artifact 18412783461).
 UPDATER_DIGESTS = {
     "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
     "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",

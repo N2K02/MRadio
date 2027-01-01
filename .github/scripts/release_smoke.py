@@ -16,6 +16,7 @@ import time
 import xml.etree.ElementTree as ET
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
 from neutral_palette import assert_neutral_dark, verify_palette_fixture
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
 
 from smoke_fixture import (
     AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected,
@@ -246,6 +247,11 @@ def check_dashboard_controls():
         time.sleep(2)
     record(OUT, "updater-native-metadata", {"rust": active, "visible": screen_text()})
     screenshot("dashboard-updates-after-manual-check")
+    verify_update_hero_fixture()
+    # Existing release smoke invokes this after explicitly selecting dark mode.
+    assert "Night mode: yes" in shell("cmd uimode night"), "Expected explicit dark-mode smoke"
+    assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), nodes())
+    screenshot("dashboard-updates-neutral-dark")
     if not active:
         raise AssertionError("Running release updater did not prove Rust metadata scan through manual Check for updates: " + screen_text())
     tap("Home")

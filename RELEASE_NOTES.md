@@ -1,10 +1,8 @@
 ## Experimental
 
-- Improved: Ordinary interface controls use Android's system accent with neutral dark surfaces.
-- Fixed: System bar icons stay readable when switching light and dark mode.
-- Improved: Radio widget follows the current Android light, dark and accent colors.
-- Fixed: Selected station names and details stay clearly readable with a system-accent outline.
-- Improved: The shared update page displays concise release changes.
+- Changed: Update status cards use neutral backgrounds instead of colored fills.
+- Improved: Compact status icons identify available, completed and failed updates.
+- Improved: Update error details and current-version messages use readable neutral surfaces.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
