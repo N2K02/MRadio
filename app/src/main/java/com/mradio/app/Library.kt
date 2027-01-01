@@ -201,8 +201,10 @@ object Library {
     }
 
     private fun loadSaved(): List<Station> = runCatching {
-        val a = JSONArray(prefs.getString("added", "[]"))
-        (0 until a.length()).map { Station.fromJson(a.getJSONObject(it)) }
+        val a = DirectoryRecords.parse(prefs.getString("added", "[]").orEmpty())
+        val result = a.objects().map { Station.fromJson(it) }.toList()
+        if (a.native && result.isNotEmpty()) android.util.Log.i("MRadio-Rust", "RUST_STATION_RECORDS_REOPEN_OK")
+        result
     }.getOrDefault(emptyList())
 
     /**

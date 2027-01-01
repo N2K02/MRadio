@@ -384,6 +384,8 @@ def check_playlist_import(fixture):
     screenshot("95-playlist-imported")
     quit_and_reopen_for_playlist("Reopen after valid playlist")
     export_playlist_snapshot(fixture, imported=True, label="valid-reopened")
+    if "RUST_STATION_RECORDS_REOPEN_OK" not in adb("logcat", "-d", "-s", "MRadio-Rust", check=False):
+        raise AssertionError("Expected persisted station JSON decoded by actual signed Rust record index")
     if app_sounds() or fixture.requests() != mark:
         raise AssertionError("Import/export/reopen unexpectedly started media playback")
     tap("Quit")

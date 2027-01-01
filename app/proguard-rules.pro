@@ -7,3 +7,5 @@
 -keep class com.mradio.app.NativePcm { *; }
 
 -keep class com.mradio.app.NativePlaylist { *; }
+-keep class com.mradio.app.DirectoryRecords { *; }
+-keep class com.mradio.app.DirectoryRecords$Companion { *; }

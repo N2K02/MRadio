@@ -42,3 +42,39 @@ JNIEXPORT jintArray JNICALL Java_com_mradio_app_NativePlaylist_scan(
     if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,offsets);
     return result;
 }
+
+extern int32_t mradio_directory_scan(const uint16_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_mradio_app_DirectoryRecords_scan(
+    JNIEnv* env,jclass clazz,jstring input) {
+    (void)clazz;
+    if(!input)return NULL;
+    jsize n=(*env)->GetStringLength(env,input);
+    if(n<=0||n>2097152)return NULL;
+    const jchar* data=(*env)->GetStringChars(env,input,NULL);
+    if(!data)return NULL;
+    int32_t offsets[4096*2];
+    int32_t used=mradio_directory_scan((const uint16_t*)data,(size_t)n,offsets,4096*2);
+    (*env)->ReleaseStringChars(env,input,data);
+    if(used<0||used>4096*2||used%2)return NULL;
+    jintArray result=(*env)->NewIntArray(env,used);
+    if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,offsets);
+    return result;
+}
+
+extern int32_t mradio_directory_project(const uint16_t*,size_t,int32_t*,size_t);
+JNIEXPORT jintArray JNICALL Java_com_mradio_app_DirectoryRecords_project(
+    JNIEnv* env,jclass clazz,jstring input) {
+    (void)clazz;
+    if(!input)return NULL;
+    jsize n=(*env)->GetStringLength(env,input);
+    if(n<=0||n>2097152)return NULL;
+    const jchar* data=(*env)->GetStringChars(env,input,NULL);
+    if(!data)return NULL;
+    int32_t offsets[512*21]={0};
+    int32_t used=mradio_directory_project((const uint16_t*)data,(size_t)n,offsets,512*21);
+    (*env)->ReleaseStringChars(env,input,data);
+    if(used<0||used>512*21||used%21)return NULL;
+    jintArray result=(*env)->NewIntArray(env,used);
+    if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,offsets);
+    return result;
+}

@@ -62,7 +62,11 @@ def android(sdk, out, target_dir):
                and " UND " not in line]
         playlist = any("Java_com_mradio_app_NativePlaylist_scan" in line and " UND " not in line
                        for line in symbols.splitlines())
-        if leaked or not jni or not playlist:
+        directory = any("Java_com_mradio_app_DirectoryRecords_scan" in line and " UND " not in line
+                        for line in symbols.splitlines())
+        project = any("Java_com_mradio_app_DirectoryRecords_project" in line and " UND " not in line
+                      for line in symbols.splitlines())
+        if leaked or not jni or not playlist or not directory or not project:
             raise SystemExit("Rust native loader symbol contract failed: " + abi)
         print(f"RUST-APK-LIB {abi} bytes={library.stat().st_size} LOAD alignment>=16KiB", flush=True)
 
