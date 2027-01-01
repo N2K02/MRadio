@@ -1,7 +1,8 @@
 ## Experimental
-- Changed: On-device listening habits and station recommendations use native processing.
-- Changed: Genre filtering uses a bounded native station index with the existing Unicode fallback.
-- Changed: Removed an unnecessary direct graphics dependency.
+
+- Improved: Live radio checks whether to catch up after a temporary audio interruption ends.
+- Fixed: Switching stations or pausing clears pending focus recovery.
+- Improved: The player checks for another interruption before restarting a live stream.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
