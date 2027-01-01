@@ -231,19 +231,22 @@ def check_dashboard_controls():
     tap("About & updates")
     wait_for_text(["Experimental updates"], [], "Real shared updater grouped route")
     screenshot("dashboard-updates")
-    # Existing public-release metadata request uses the new bounded Rust scanner.
-    # The marker is emitted only after actual successful native input validation.
+    # The stable test app may have a recent last-check timestamp, so refreshIfDue
+    # correctly skips a new request after the in-place update. Exercise the ordinary
+    # visible manual check exactly once. Never trigger an APK download or install.
+    tap("Check for updates")
     pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
     active = False
-    for _ in range(12):
+    for _ in range(25):
         logs = adb("logcat", "-d", "--pid", pid[0], "-s", "N2K02Updater:I", check=False) if pid else ""
         active = ("Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs)
         if active:
             break
         time.sleep(2)
-    record(OUT, "updater-native-metadata", {"rust": active})
+    record(OUT, "updater-native-metadata", {"rust": active, "visible": screen_text()})
+    screenshot("dashboard-updates-after-manual-check")
     if not active:
-        raise AssertionError("Running release updater did not prove Rust metadata scan through the real update page")
+        raise AssertionError("Running release updater did not prove Rust metadata scan through manual Check for updates: " + screen_text())
     tap("Home")
 
 
