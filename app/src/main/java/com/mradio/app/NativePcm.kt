@@ -25,6 +25,7 @@ internal object NativePcm {
     @JvmStatic external fun focusEvent(requested: Boolean, temporary: Boolean, clear: Boolean, tracked: Boolean): Int
     @JvmStatic external fun liveStartNative(waiting:Long,now:Long,bufferedUs:Long,requiredMs:Long):Long
     @JvmStatic external fun liveRejoinNative(pausedMs:Long,transient:Boolean):Int
+    @JvmStatic external fun sharedLinkNative(text:String,kind:Int):Long
     fun available():Boolean=ready
     fun process(input:ByteBuffer,out:ByteBuffer,count:Int,channels:Int,isFloat:Boolean,
                 enabled:Boolean,engine:SoundEngine,state:FloatArray):Boolean {

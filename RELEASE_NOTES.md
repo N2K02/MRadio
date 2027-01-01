@@ -1,8 +1,8 @@
 ## Experimental
 
-- Changed: Live radio buffering and start deadlines are evaluated by the existing Rust engine.
-- Changed: The decision to reconnect after a long pause uses Rust while preserving the 30-second threshold and transient interruption rules.
-- Added: Native and managed playback-policy parity tests cover synthetic timing and buffer conditions.
+- Changed: Shared HTTP and HTTPS stream links are scanned by the existing Rust engine.
+- Changed: Shared mRadio deep links use the same bounded native text scanner, with existing URL handling unchanged.
+- Added: Regression coverage for mixed-case links, punctuation, Unicode fallback and native/managed parity.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.

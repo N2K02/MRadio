@@ -158,3 +158,19 @@ JNIEXPORT jint JNICALL Java_com_mradio_app_NativePcm_liveRejoinNative(
     (void)env; (void)cls;
     return radio_live_rejoin(paused,transient!=JNI_FALSE);
 }
+
+
+extern int64_t radio_shared_link(const uint16_t*,size_t,uint8_t);
+JNIEXPORT jlong JNICALL Java_com_mradio_app_NativePcm_sharedLinkNative(
+    JNIEnv*env,jclass cls,jstring input,jint kind){
+    (void)cls;
+    if(!input||kind<0||kind>1)return -2;
+    jsize n=(*env)->GetStringLength(env,input);
+    if(n<0||n>65536)return -2;
+    if(n==0)return -1;
+    const jchar*data=(*env)->GetStringChars(env,input,NULL);
+    if(!data)return -2;
+    jlong result=radio_shared_link((const uint16_t*)data,(size_t)n,(uint8_t)kind);
+    (*env)->ReleaseStringChars(env,input,data);
+    return result;
+}

@@ -192,3 +192,62 @@ mod live_admission_tests {
         assert_eq!(radio_live_rejoin(30_000,2),-1);
     }
 }
+
+
+// Return exact UTF-16 source offsets for ASCII shared text. Non-ASCII uses
+// the platform regex so Unicode case-folding semantics are never approximated.
+// -1: no match, -2: managed fallback. No URL/intent authorization is done here.
+const SHARED_TEXT_LIMIT:usize=65_536;
+fn shared_link(text:&[u16],kind:u8)->i64{
+    if text.len()>SHARED_TEXT_LIMIT || kind>1 || text.iter().any(|&c|c>127){return -2;}
+    let matches=|at:usize,prefix:&[u8]|{
+        text.get(at..at+prefix.len()).map_or(false,|s|
+            s.iter().zip(prefix).all(|(&a,&b)|(a as u8).eq_ignore_ascii_case(&b)))
+    };
+    let stop=|c:u16|matches!(c,9..=13|32|60|62|34|39|96);
+    for start in 0..text.len(){
+        let prefix=if kind==1{
+            if matches(start,b"mradio://open?"){14}else{continue}
+        }else if matches(start,b"https://"){8}else if matches(start,b"http://"){7}else{continue};
+        let first=start+prefix;
+        if first==text.len()||stop(text[first]){continue;}
+        let mut end=first+1;
+        while end<text.len()&&!stop(text[end]){end+=1;}
+        while end>first&&matches!(text[end-1],46|44|41|93|125){end-=1;}
+        return ((start as i64)<<32)|(end as i64);
+    }
+    -1
+}
+
+/// SAFETY: synchronous JNI string borrow of exactly len UTF-16 code units.
+#[no_mangle]
+pub unsafe extern "C" fn radio_shared_link(text:*const u16,len:usize,kind:u8)->i64{
+    if text.is_null()||!text.is_aligned()||len>SHARED_TEXT_LIMIT{return -2;}
+    shared_link(unsafe{core::slice::from_raw_parts(text,len)},kind)
+}
+
+#[cfg(test)]
+mod shared_link_tests{
+    use super::*;
+    fn scan(s:&str,kind:u8)->Option<String>{
+        let v:Vec<u16>=s.encode_utf16().collect();
+        let p=shared_link(&v,kind);
+        if p<0{return None;}
+        Some(String::from_utf16(&v[(p>>32) as usize..(p&0xffffffff) as usize]).unwrap())
+    }
+    #[test]fn shared_link_matches_first_case_insensitive_prefix_and_trims(){
+        assert_eq!(scan("text HTTPs://a.invalid/x?x=1,). next",0).as_deref(),Some("HTTPs://a.invalid/x?x=1"));
+        assert_eq!(scan("http:// <HTTPS://b.invalid>",0).as_deref(),Some("HTTPS://b.invalid"));
+        assert_eq!(scan("MRADIO://OPEN?url=abc]",1).as_deref(),Some("MRADIO://OPEN?url=abc"));
+        assert_eq!(scan("mradio://open?",1),None);
+        assert_eq!(scan("http://.",0).as_deref(),Some("http://"));
+        assert_eq!(scan("http://x\u{b}y",0).as_deref(),Some("http://x"));
+    }
+    #[test]fn bounds_and_unicode_return_fallback(){
+        assert_eq!(shared_link(&[0x0130],1),-2);
+        assert_eq!(shared_link(&[0xd800],0),-2);
+        assert_eq!(shared_link(&[],0),-1);
+        assert_eq!(shared_link(&[],2),-2);
+        assert_eq!(shared_link(&vec![32;SHARED_TEXT_LIMIT+1],0),-2);
+    }
+}
