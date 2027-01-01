@@ -342,6 +342,10 @@ def export_playlist_snapshot(fixture, imported, label):
 def quit_and_reopen_for_playlist(step):
     tap("Quit")
     assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    # Android may retain a quiescent cached process after normal Quit.
+    # Only after the original full Quit assertion do a separate cold
+    # restart so persisted-record tests cannot pass using Library memory.
+    shell(f"am force-stop {PACKAGE}")
     launch()
     assert_healthy(step)
     wait_for("Favourite Radios")
