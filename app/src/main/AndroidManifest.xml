@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Automatic install is not admitted: preserve the original non-privileged manifest. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove" />
 
     <!-- Streams and the Radio Browser directory -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -26,6 +29,7 @@
         android:usesCleartextTraffic="true">
 
 
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" tools:node="remove" />
         <!-- Tells Android Auto this is a media app -->
         <meta-data
             android:name="com.google.android.gms.car.application"

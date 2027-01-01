@@ -22,8 +22,8 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\(\x22dev\.n2k02:updater:([^\x22]+)\x22\)', build)
         self.assertTrue(versions)
-        self.assertEqual(set(versions), {'0.1.0-exp-80a6fbed752f'})
-        self.assertIn('"updater" to "0.1.0-exp-80a6fbed752f"', build)
+        self.assertEqual(set(versions), {'0.1.0-exp-f5b2db900457'})
+        self.assertIn('"updater" to "0.1.0-exp-f5b2db900457"', build)
         self.assertIn('listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")', build)
         self.assertIn('dependsOn(verifyComposeMaterial3RuntimeAbi)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
@@ -48,27 +48,39 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_exact_experimental_updater_guard_and_immutable_aar(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        self.assertIn('if (version == "0.1.0-exp-80a6fbed752f") return@forEach', build)
-        self.assertIn('"updater:0.1.0-exp-80a6fbed752f" to "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"', build)
+        self.assertIn('if (version == "0.1.0-exp-f5b2db900457") return@forEach', build)
+        self.assertIn('"updater:0.1.0-exp-f5b2db900457" to "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"', build)
         self.assertIn('"networkcore" to networkCoreVersion', build)
         self.assertIn('274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7', build)
         self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
         self.assertIn('jni/$abi/libn2k02_updater_metadata.so', build)
         self.assertIn('libn2k02_updater_metadata.so', (ROOT / '.github/scripts/verify-networkcore-apk.py').read_text())
         self.assertIn('Rust metadata object scan active', (ROOT / '.github/scripts/release_smoke.py').read_text())
-        self.assertIn('0.1.0-exp-8e62557f2b5e', build)
-        self.assertIn('75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f', build)
+        self.assertIn('0.1.0-exp-bbf520932885', build)
+        self.assertIn('dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812', build)
         guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
         code = textwrap.dedent(guard.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
-        for version, allowed in (("0.1.0-exp-80a6fbed752f", True), ("0.1.54", True),
+        for version, allowed in (("0.1.0-exp-f5b2db900457", True), ("0.1.54", True),
                                  ("0.1.18", False), ("0.1.+", False),
-                                 ("0.1.0-exp-a75ac468a5bf", False), ("0.1.0-exp-15094e780544", False), ("0.1.0-exp-000000000000", False), ("0.1.54-rc1", False)):
+                                 ("0.1.0-exp-80a6fbed752f", False), ("0.1.0-exp-a75ac468a5bf", False), ("0.1.0-exp-15094e780544", False), ("0.1.0-exp-000000000000", False), ("0.1.54-rc1", False)):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
                 project = Path(tmp) / "app"
                 project.mkdir()
-                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-80a6fbed752f", version, 1))
+                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-f5b2db900457", version, 1))
                 result = subprocess.run(["python3", "-c", code], cwd=tmp, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+
+    def test_manual_only_manifest_removes_transitive_shizuku_declarations(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(ROOT / 'app/src/main/AndroidManifest.xml').getroot()
+        a = '{http://schemas.android.com/apk/res/android}'
+        t = '{http://schemas.android.com/tools}'
+        for path, name in (('uses-permission', 'moe.shizuku.manager.permission.API_V23'),
+                           ('application/meta-data', 'moe.shizuku.client.V3_SUPPORT')):
+            element = next(e for e in root.findall(path) if e.get(a + 'name') == name)
+            self.assertEqual(element.get(t + 'node'), 'remove')
+        self.assertNotIn('rikka.shizuku.ShizukuProvider', (ROOT / 'app/src/main/AndroidManifest.xml').read_text())
+        self.assertIn('Manual-only APK unexpectedly requests Shizuku privileges', (ROOT / '.github/workflows/build.yml').read_text())
 
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()

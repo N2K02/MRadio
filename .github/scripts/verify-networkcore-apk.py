@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Verify pinned ARNE and updater metadata JNI entry sets and 16 KB ELF alignment."""
+import hashlib
 import struct
 import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
 LIBS = ("libn2k02_network_jni.so", "libn2k02_updater_metadata.so")
+# Exact staged signed-test AAR f5b2db900457 (artifact 18409442562).
+UPDATER_DIGESTS = {
+    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
+    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
+    "x86": "46b53aeadc29e519a34fea9666380f80de8f61c376b1ef94f486fa66e057b554",
+    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
+}
 
 
 def verify_elf(data, abi):
@@ -47,7 +55,10 @@ def verify_apk(path):
             if set(entries) != expected or len(entries) != len(expected):
                 raise ValueError(f"Wrong {lib} JNI entries: {entries}")
             for abi in ABIS:
-                verify_elf(apk.read(f"lib/{abi}/{lib}"), abi)
+                data = apk.read(f"lib/{abi}/{lib}")
+                verify_elf(data, abi)
+                if lib == "libn2k02_updater_metadata.so" and hashlib.sha256(data).hexdigest() != UPDATER_DIGESTS[abi]:
+                    raise ValueError(f"{abi}: {lib} differs from reviewed AAR")
             print(f"{lib}: all four ABIs present and all ELFs are 16 KB aligned")
 
 

@@ -411,6 +411,31 @@ def save_diagnostics(name):
         (OUT / f"{name}-{title}.txt").write_text(data)
 
 
+def status_bar_contrast(raw, dark):
+    """Raw Android screencap pixels: real upper-left status clock, not player content."""
+    import struct
+    if len(raw) < 12:
+        raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
+        raise ValueError("unexpected raw screenshot layout")
+    # Status-bar height on the emulator scales with density; this upper-left
+    # crop excludes the navigation/mini-player and nearly all app app-bar text.
+    levels = sorted(sum(raw[header + (y * width + x) * 4:header + (y * width + x) * 4 + 3]) // 3
+                    for y in range(height // 25) for x in range(width // 5))
+    background = levels[len(levels) // 2]
+    marks = sum(value >= 195 for value in levels) if dark else sum(value <= 65 for value in levels)
+    return (background <= 90 if dark else background >= 165) and marks >= max(25, width * height // 80000)
+
+def assert_status_bar_contrast(dark):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
+            return
+        time.sleep(1)
+    raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
+
 def run(fixture):
     adb("wait-for-device")
     # A slow emulator can report its own launcher as not responding and cover the app with a dialog.
@@ -496,9 +521,15 @@ def run(fixture):
     assert_healthy("rotation")
     screenshot("90-landscape")
     shell("settings put system user_rotation 0")
+    shell("cmd uimode night no")
+    time.sleep(4)
+    assert_healthy("light theme")
+    assert_status_bar_contrast(False)
+    screenshot("90-light")
     shell("cmd uimode night yes")
     time.sleep(4)
     assert_healthy("dark theme")
+    assert_status_bar_contrast(True)
     screenshot("91-dark")
     shell("input keyevent HOME")
     time.sleep(2)

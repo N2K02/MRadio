@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:text="mRadio"
             android:textSize="12sp"
-            android:textColor="#D0D0D0" />
+            android:textColor="@color/n2k02_on_surface_variant" />
         <TextView
             android:id="@+id/widget_station"
             android:layout_width="match_parent"
@@ -28,14 +28,14 @@
             android:ellipsize="end"
             android:textSize="16sp"
             android:textStyle="bold"
-            android:textColor="#FFFFFF" />
+            android:textColor="@color/n2k02_on_surface" />
         <TextView
             android:id="@+id/widget_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Tap play to listen"
             android:textSize="11sp"
-            android:textColor="#BEBEBE" />
+            android:textColor="@color/n2k02_on_surface_variant" />
     </LinearLayout>
     <ImageButton
         android:id="@+id/widget_toggle"
@@ -43,7 +43,7 @@
         android:layout_height="48dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:src="@android:drawable/ic_media_play"
-        android:tint="#FFFFFF"
+        android:tint="@color/n2k02_control_accent"
         android:contentDescription="Play or pause radio" />
     <ImageButton
         android:id="@+id/widget_next"
@@ -51,6 +51,6 @@
         android:layout_height="48dp"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:src="@android:drawable/ic_media_next"
-        android:tint="#FFFFFF"
+        android:tint="@color/n2k02_control_accent"
         android:contentDescription="Next station" />
 </LinearLayout>

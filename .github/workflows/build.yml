@@ -211,6 +211,12 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p test_networkcore_apk.py || exit 1
           python3 .github/scripts/verify-networkcore-apk.py "$APK_NAME.apk" || exit 1
           python3 .github/scripts/verify-pcm-apk.py "$APK_NAME.apk" || exit 1
+          # A manual-only app must not acquire Shizuku manifest privilege from a library.
+          MANIFEST=$("$BT/aapt2" dump xmltree "$APK_NAME.apk" --file AndroidManifest.xml) || exit 1
+          if grep -E 'moe[.]shizuku[.]manager[.]permission[.]API_V23|moe[.]shizuku[.]client[.]V3_SUPPORT|rikka[.]shizuku[.]ShizukuProvider' <<< "$MANIFEST"; then
+            echo "::error::Manual-only APK unexpectedly requests Shizuku privileges"
+            exit 1
+          fi
           BADGING=$("$BT/aapt2" dump badging "$APK_NAME.apk") || exit 1
           bash .github/scripts/release-version-contract.sh verify "$BADGING" || exit 1
 

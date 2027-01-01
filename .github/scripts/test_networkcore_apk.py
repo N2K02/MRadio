@@ -1,8 +1,10 @@
+import hashlib
 import importlib.util
 import pathlib
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 path = pathlib.Path(__file__).with_name("verify-networkcore-apk.py")
@@ -35,7 +37,13 @@ class NetworkCoreApkTest(unittest.TestCase):
                 for lib in module.LIBS:
                     for abi in module.ABIS:
                         apk.writestr(f"lib/{abi}/{lib}", elf(abi))
-            module.verify_apk(apk_path)
+            # Synthetic ELF fixture is not production JNI. Exact production pin
+            # stays fail-closed; use a fixture-only expected digest to test success.
+            with self.assertRaisesRegex(ValueError, "differs from reviewed AAR"):
+                module.verify_apk(apk_path)
+            fixture = {abi: hashlib.sha256(elf(abi)).hexdigest() for abi in module.ABIS}
+            with patch.dict(module.UPDATER_DIGESTS, fixture):
+                module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:

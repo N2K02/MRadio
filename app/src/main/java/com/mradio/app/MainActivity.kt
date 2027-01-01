@@ -1,5 +1,12 @@
 package com.mradio.app
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowInsetsControllerCompat
+
 import android.content.ComponentName
 import android.content.Intent
 import androidx.compose.foundation.layout.Column
@@ -50,6 +57,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { AppExit.requests.collect { finishAndRemoveTask() } }
         setContent {
             MRadioTheme {
+                val scheme = MaterialTheme.colorScheme
+                val lightStatus = scheme.surface.luminance() > 0.179f
+                val lightNavigation = scheme.surfaceColorAtElevation(4.dp).luminance() > 0.179f
+                SideEffect {
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightStatus
+                        isAppearanceLightNavigationBars = lightNavigation
+                    }
+                }
                 MRadioScreen(
                     controller = controller.value,
                     onExit = ::exit,

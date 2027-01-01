@@ -13,6 +13,9 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var controllerInstance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
+    // Manual installation only. Bound external Media3 controllers, buffering,
+    // recovery and armed alarms are not currently admitted through one shared
+    // atomic idle reservation. Do not register an automatic install lease.
     val installGuard = UpdateInstallGuard { !PlaybackService.playbackActiveForUpdate }
 
     fun init(context: Context) {

@@ -25,6 +25,7 @@ android {
     namespace = "com.mradio.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "28.2.13676358"
+    testOptions.unitTests.isIncludeAndroidResources = true
     testOptions.unitTests.all {
         System.getenv("MRADIO_PCM_HOST_LIBS")?.let { nativeDir ->
             it.systemProperty("java.library.path", nativeDir)
@@ -85,12 +86,12 @@ val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
 val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
 // Exact public experimental dashboard artifact independently verified before adoption.
-val themeVersion = "0.1.0-exp-8e62557f2b5e"
-val themeChecksum = "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f"
+val themeVersion = "0.1.0-exp-bbf520932885"
+val themeChecksum = "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812"
 dependencies {
     implementation("dev.n2k02:networkcore:$networkCoreVersion")
     // Off by default until the private package and CI read-only credentials are ready.
-    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } } // Live updater controller and UI
+    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } } // Live updater controller and UI
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } } // Live Material 3 Expressive theme
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
@@ -104,6 +105,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1") // framework RemoteViews configuration tests only
     testImplementation("org.json:json:20261213") // real JSON implementation for JVM migration tests
 
     // Station logos (memory + disk cache)
@@ -128,7 +130,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This immutable prerelease is based on the compact 0.1.54 line.
-            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
+            if (version == "0.1.0-exp-f5b2db900457") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -159,7 +161,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-80a6fbed752f", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -211,7 +213,7 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     group = "verification"
     doLast {
         val expected = mapOf(
-            "updater:0.1.0-exp-80a6fbed752f" to "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"
+            "updater:0.1.0-exp-f5b2db900457" to "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
         )
         expected.forEach { (coordinate, checksum) ->
             val dependency = project.dependencies.create("dev.n2k02:$coordinate@aar")
