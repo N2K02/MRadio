@@ -37,6 +37,28 @@ class NativeRadioDomainTest {
         val unicode=stations+stations[0].copy(tags="Jazź")
         assertEquals(StationFilter.filterReference(unicode,"jazz",true,broken),StationFilter.apply(unicode,"jazz",true,broken))
     }
+    @Test fun liveAdmissionAndResumeMatchReference(){
+        val native=NativePcm.available()
+        if(System.getProperty("mradio.requireNativePcm")=="true" ||
+            System.getProperty("requireRadioDomainNative")=="true")assertTrue(native)
+        val rng=Random(311)
+        repeat(10000){i->
+            val waiting=if(i%4==0)0L else rng.nextLong(100000)
+            val now=rng.nextLong(100000)
+            val buffered=rng.nextLong(-10000,100000000)
+            val required=rng.nextLong(0,30000)
+            val expected=LiveStartPolicy.managed(waiting,now,buffered,required)
+            assertEquals(expected,LiveStartPolicy.decide(waiting,now,buffered,required))
+            if(native)assertEquals(expected,NativePcm.liveStartNative(waiting,now,buffered,required))
+        }
+        for(pause in listOf(null,-1L,0L,29_999L,30_000L,Long.MAX_VALUE))
+            for(transient in listOf(false,true)){
+                val expected=LiveResume.shouldRejoin(pause,transient,false)
+                assertEquals(expected,LiveResume.shouldRejoin(pause,transient))
+                if(native)assertEquals(if(expected)1 else 0,NativePcm.liveRejoinNative(pause?:-1L,transient))
+            }
+        if(native)assertEquals(-2L,NativePcm.liveStartNative(-1,0,0,1))
+    }
     @Test fun requiredHostNativeSymbols(){
         if(System.getProperty("requireRadioDomainNative")=="true"||System.getProperty("mradio.requireNativePcm")=="true"){
             assertTrue(NativeListeningModel.verified());assertTrue(NativeStationIndex.verified())

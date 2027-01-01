@@ -150,3 +150,45 @@ fn transient_focus_requires_uninterrupted_intent() {
     assert_eq!(radio_focus_event(1, 0, 1, 0), 0);
     assert_eq!(radio_focus_event(1, 1, 1, 1), 0);
 }
+
+
+// Media3 owns loading and audio. The native domain engine decides
+// whether the bounded wait is over.
+// -1 = start and clear timestamp, -2 = invalid input, >=0 = keep waiting.
+#[no_mangle]
+pub extern "C" fn radio_live_start(waiting: i64, now: i64, buffered_us: i64, required_ms: i64) -> i64 {
+    if waiting < 0 || now < 0 || required_ms < 0 { return -2; }
+    if buffered_us / 1000 >= required_ms { return -1; }
+    let since = if waiting == 0 { now } else { waiting };
+    if now - since >= required_ms { -1 } else { since }
+}
+
+#[no_mangle]
+pub extern "C" fn radio_live_rejoin(paused_ms: i64, transient: u8) -> i32 {
+    if transient > 1 { return -1; }
+    (transient == 0 && paused_ms >= 30_000) as i32
+}
+
+#[cfg(test)]
+mod live_admission_tests {
+    use super::*;
+    #[test]
+    fn start_after_buffer_or_bounded_wait() {
+        assert_eq!(radio_live_start(0,100,0,3000),100);
+        assert_eq!(radio_live_start(100,3099,2_999_999,3000),100);
+        assert_eq!(radio_live_start(100,3100,0,3000),-1);
+        assert_eq!(radio_live_start(100,200,3_000_000,3000),-1);
+        assert_eq!(radio_live_start(0,0,0,1),0);
+        assert_eq!(radio_live_start(100,99,0,10),100);
+        assert_eq!(radio_live_start(-1,100,0,10),-2);
+        assert_eq!(radio_live_start(i64::MAX,0,0,10),i64::MAX);
+    }
+    #[test]
+    fn only_non_transient_long_pauses_rejoin() {
+        assert_eq!(radio_live_rejoin(-1,0),0);
+        assert_eq!(radio_live_rejoin(29_999,0),0);
+        assert_eq!(radio_live_rejoin(30_000,0),1);
+        assert_eq!(radio_live_rejoin(i64::MAX,1),0);
+        assert_eq!(radio_live_rejoin(30_000,2),-1);
+    }
+}

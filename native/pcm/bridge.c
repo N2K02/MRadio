@@ -144,3 +144,17 @@ JNIEXPORT jint JNICALL Java_com_mradio_app_NativePcm_focusEvent(
     (void)env; (void)cls;
     return radio_focus_event(requested, transient, clear, tracked);
 }
+
+
+extern int64_t radio_live_start(int64_t,int64_t,int64_t,int64_t);
+JNIEXPORT jlong JNICALL Java_com_mradio_app_NativePcm_liveStartNative(
+    JNIEnv *env, jclass cls, jlong waiting, jlong now, jlong buffered, jlong required) {
+    (void)env; (void)cls;
+    return radio_live_start(waiting,now,buffered,required);
+}
+extern int32_t radio_live_rejoin(int64_t,uint8_t);
+JNIEXPORT jint JNICALL Java_com_mradio_app_NativePcm_liveRejoinNative(
+    JNIEnv *env, jclass cls, jlong paused, jboolean transient) {
+    (void)env; (void)cls;
+    return radio_live_rejoin(paused,transient!=JNI_FALSE);
+}
