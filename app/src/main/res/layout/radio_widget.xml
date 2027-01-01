@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:text="mRadio"
             android:textSize="12sp"
-            android:textColor="#A9DFCC" />
+            android:textColor="#D0D0D0" />
         <TextView
             android:id="@+id/widget_station"
             android:layout_width="match_parent"
@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:text="Tap play to listen"
             android:textSize="11sp"
-            android:textColor="#BEC8C5" />
+            android:textColor="#BEBEBE" />
     </LinearLayout>
     <ImageButton
         android:id="@+id/widget_toggle"

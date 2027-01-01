@@ -15,6 +15,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
+from neutral_palette import assert_neutral_dark, verify_palette_fixture
 
 from smoke_fixture import (
     AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected,
@@ -510,6 +511,8 @@ def run(fixture):
         capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Search","Settings","Quit"], ("Home", "mRadio"))
         tap("Settings")
         capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Search","Settings","Quit"], ("Settings", "mRadio"))
+        verify_palette_fixture()
+        assert_neutral_dark(adb("exec-out", "screencap", binary=True))
         tap("Radio alarm")
         wait_for_text(["Alarm station", "Repeat"], [], "Large grouped alarm controls")
         capture_layout(adb, shell, PACKAGE, OUT, "94-dark-large-alarm", ["Home","Search","Settings","Quit"], ("Radio alarm", "mRadio"))
