@@ -21,6 +21,16 @@ class DashboardVisualContractTest {
         assertFalse(layout.contains("#FFFFFF") || layout.contains("#D0D0D0") || layout.contains("#BEBEBE"))
         assertTrue(layout.contains("@+id/widget_toggle") && layout.contains("@+id/widget_next"))
     }
+    @Test fun selectedStationUsesAccentOnNeutralReadableSurface() {
+        val row = source("StationRow")
+        assertTrue(row.contains("if (isCurrent) scheme.surfaceContainerHigh"))
+        assertTrue(row.contains("if (isCurrent) scheme.primary else scheme.onSurface"))
+        assertTrue(row.contains("color = titleInk"))
+        assertTrue(row.contains("else scheme.onSurfaceVariant"))
+        assertTrue(row.contains("Modifier.border(1.5.dp, scheme.primary, rowShape)"))
+        assertTrue(row.contains("selected = isCurrent"))
+        assertFalse(row.contains("targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer"))
+    }
     @Test fun sharedChromeKeepsExistingPlaybackAndStatistics() {
         assertTrue(source("Theme").contains("N2K02Theme { N2K02DashboardTheme(content = content) }"))
         assertFalse(source("LiveUpdater").contains("UpdateAutoInstallGuard"))

@@ -2,6 +2,7 @@ package com.mradio.app
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,17 +74,25 @@ internal fun StationRow(
     onMoveDown: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    // Keep the selected row's large surface neutral. The actual system
+    // primary accent marks its outline/title/control, while supporting text
+    // retains on-surface contrast. This avoids white-on-blue and gray-on-blue
+    // text when Material You supplies a saturated/mid-tone container.
+    val scheme = MaterialTheme.colorScheme
+    val rowShape = RoundedCornerShape(14.dp)
+    val titleInk = if (isCurrent) scheme.primary else scheme.onSurface
+    val controlInk = if (isCurrent) scheme.primary else scheme.onSurfaceVariant
     // Only the selected row animates; all other rows remain static and inexpensive.
     val rowColor by animateColorAsState(
-        targetValue = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
+        targetValue = if (isCurrent) scheme.surfaceContainerHigh
+            else scheme.surfaceContainerLow,
         animationSpec = tween(durationMillis = 240),
         label = "Station selection",
     )
     ListItem(
         headlineContent = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(station.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                Text(station.name, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                     modifier = Modifier.weight(1f, fill = false))
                 if (isCurrent) {
@@ -99,14 +111,15 @@ internal fun StationRow(
                 line,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                color = if (isBroken) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isBroken) scheme.error else scheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         },
         leadingContent = { StationBadge(station, spinning = isPlaying, size = 46) },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = onClick, modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = controlInk)) {
                     Icon(
                         if (isPlayRequested) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (isPlayRequested) "Pause ${station.name}" else "Play ${station.name}",
@@ -114,7 +127,8 @@ internal fun StationRow(
                 }
                 var menuOpen by remember { mutableStateOf(false) }
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    IconButton(onClick = { menuOpen = true },
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = controlInk)) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "More options for ${station.name}")
                     }
                     DropdownMenu(
@@ -184,7 +198,9 @@ internal fun StationRow(
         ),
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(rowShape)
+            .then(if (isCurrent) Modifier.border(1.5.dp, scheme.primary, rowShape) else Modifier)
+            .semantics { selected = isCurrent }
             .clickable(
                 onClickLabel = if (isPlayRequested) "Pause ${station.name}" else "Play ${station.name}",
                 onClick = onClick,

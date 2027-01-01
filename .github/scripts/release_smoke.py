@@ -452,6 +452,43 @@ def assert_status_bar_contrast(dark):
     screenshot("status-contrast-failure-" + ("dark" if dark else "light"))
     raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
 
+def text_contrast_in_bounds(raw, bounds):
+    """Measure readable text against the dominant actual row background."""
+    import struct
+    width, height, fmt = struct.unpack_from("<III", raw)
+    head = len(raw) - width * height * 4
+    assert fmt in (1, 2, 5) and head in (12, 16)
+    x1, y1, x2, y2 = bounds
+    assert 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= .04045 else ((v+.055)/1.055)**2.4
+    lut = tuple(ch(i) for i in range(256))
+    def lum(x, y):
+        at = head + (y*width+x)*4
+        r,g,b=raw[at:at+3]
+        if fmt == 5: r,b=b,r
+        return .2126*lut[r]+.7152*lut[g]+.0722*lut[b]
+    levels = sorted(lum(x,y) for y in range(y1,y2) for x in range(x1,x2))
+    bg = levels[len(levels)//2]
+    readable = sum((max(v,bg)+.05)/(min(v,bg)+.05)>=4.5 for v in levels)
+    return readable >= max(25, len(levels)//100)
+
+
+def check_selected_station_contrast():
+    shown = nodes()
+    subtitles = [n for n in shown if n.get("text") == "synthetic test fixture"]
+    titles = [n for n in shown if n.get("text") == STATION_NAME]
+    assert len(subtitles) == 1 and len(titles) >= 2, "Expected actual selected favorite row and player"
+    title = max(titles, key=lambda n: int(re.findall(r"\d+",n.get("bounds"))[1]))
+    raw = adb("exec-out", "screencap", binary=True)
+    for label, node in (("title",title),("subtitle",subtitles[0])):
+        bounds = tuple(map(int,re.findall(r"\d+",node.get("bounds"))))
+        if not text_contrast_in_bounds(raw,bounds):
+            screenshot("selected-station-contrast-" + label)
+            raise AssertionError("Selected station " + label + " must meet 4.5:1 contrast")
+
+
 def verify_status_bar_fixture():
     import struct
     width, height = 300, 500
@@ -558,6 +595,7 @@ def run(fixture):
     time.sleep(4)
     assert_healthy("light theme")
     assert_status_bar_contrast(False)
+    check_selected_station_contrast()
     screenshot("90-light")
     shell("cmd uimode night yes")
     time.sleep(4)
@@ -573,6 +611,7 @@ def run(fixture):
         time.sleep(4)
         tap("Home")
         capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Search","Settings","Quit"], ("Home", "mRadio"))
+        check_selected_station_contrast()
         tap("Settings")
         capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Search","Settings","Quit"], ("Settings", "mRadio"))
         verify_palette_fixture()
