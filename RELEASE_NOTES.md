@@ -1,8 +1,6 @@
 ## Experimental
 
-- Changed: Update status cards use neutral backgrounds instead of colored fills.
-- Improved: Compact status icons identify available, completed and failed updates.
-- Improved: Update error details and current-version messages use readable neutral surfaces.
+- Changed: Live playback start and long-pause reconnection decisions use the existing Rust engine, retaining the same playback policy.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
