@@ -22,8 +22,8 @@ class PublicReleaseContract(unittest.TestCase):
         build = (ROOT / 'app/build.gradle.kts').read_text()
         versions = re.findall(r'\bimplementation\(\x22dev\.n2k02:updater:([^\x22]+)\x22\)', build)
         self.assertTrue(versions)
-        self.assertEqual(set(versions), {'0.1.0-exp-c34ddeea1260'})
-        self.assertIn('"updater" to "0.1.0-exp-c34ddeea1260"', build)
+        self.assertEqual(set(versions), {'0.1.0-exp-80a6fbed752f'})
+        self.assertIn('"updater" to "0.1.0-exp-80a6fbed752f"', build)
         self.assertIn('listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")', build)
         self.assertIn('dependsOn(verifyComposeMaterial3RuntimeAbi)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
@@ -48,25 +48,25 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_exact_experimental_updater_guard_and_immutable_aar(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        self.assertIn('if (version == "0.1.0-exp-c34ddeea1260") return@forEach', build)
-        self.assertIn('"updater:0.1.0-exp-c34ddeea1260" to "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"', build)
+        self.assertIn('if (version == "0.1.0-exp-80a6fbed752f") return@forEach', build)
+        self.assertIn('"updater:0.1.0-exp-80a6fbed752f" to "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc"', build)
         self.assertIn('"networkcore" to networkCoreVersion', build)
         self.assertIn('274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7', build)
         self.assertIn('dependsOn(verifyExperimentalUpdaterArtifact)', build)
         self.assertIn('jni/$abi/libn2k02_updater_metadata.so', build)
         self.assertIn('libn2k02_updater_metadata.so', (ROOT / '.github/scripts/verify-networkcore-apk.py').read_text())
         self.assertIn('Rust metadata object scan active', (ROOT / '.github/scripts/release_smoke.py').read_text())
-        self.assertIn('0.1.0-exp-3139415ce1d1', build)
-        self.assertIn('426a6b5dd71dda1f6a7221676200f83f42cdf63e02c12fad1928fc01744403e5', build)
+        self.assertIn('0.1.0-exp-8e62557f2b5e', build)
+        self.assertIn('75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f', build)
         guard = (ROOT / '.github/workflows/updater-version-guard.yml').read_text()
         code = textwrap.dedent(guard.split("python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0])
-        for version, allowed in (("0.1.0-exp-c34ddeea1260", True), ("0.1.54", True),
+        for version, allowed in (("0.1.0-exp-80a6fbed752f", True), ("0.1.54", True),
                                  ("0.1.18", False), ("0.1.+", False),
                                  ("0.1.0-exp-a75ac468a5bf", False), ("0.1.0-exp-15094e780544", False), ("0.1.0-exp-000000000000", False), ("0.1.54-rc1", False)):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
                 project = Path(tmp) / "app"
                 project.mkdir()
-                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-c34ddeea1260", version, 1))
+                (project / "build.gradle.kts").write_text(build.replace("0.1.0-exp-80a6fbed752f", version, 1))
                 result = subprocess.run(["python3", "-c", code], cwd=tmp, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
