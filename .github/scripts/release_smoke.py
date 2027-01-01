@@ -181,6 +181,38 @@ def tap(label):
     time.sleep(2)
 
 
+def check_dashboard_controls():
+    """Exercise the shared compact switch and real statistics page in the R8 app."""
+    tap("Settings")
+    tap("Playback & audio")
+    wait_for("Normalize station volume", scroll=True)
+    def switch():
+        return next((n for n in nodes() if n.get("checkable") == "true" and
+                     n.get("content-desc") == "Normalize station volume"), None)
+    initial = switch()
+    if initial is None:
+        raise AssertionError("Labelled compact normalize switch missing")
+    checked = initial.get("checked")
+    def toggle(expected):
+        node = switch()
+        if node is None: raise AssertionError("Compact switch disappeared")
+        shell(f"input tap {center(node)}")
+        for _ in range(8):
+            time.sleep(.6)
+            node = switch()
+            if node is not None and node.get("checked") == expected: return
+        raise AssertionError("Compact switch failed to change the existing setting")
+    toggle("false" if checked == "true" else "true")
+    toggle(checked)
+    screenshot("dashboard-normalize")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("Listening statistics")
+    wait_for_text(["Listening time", "Wi-Fi · estimated", "Mobile data · estimated"], [], "Real listening metric grid")
+    screenshot("dashboard-listening-metrics")
+    tap("Home")
+
+
 def launch(settle=8):
     shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
     time.sleep(settle)
@@ -439,6 +471,7 @@ def run(fixture):
     finally:
         shell("settings put system font_scale 1.0")
         time.sleep(3)
+    check_dashboard_controls()
     wait_for_sound("USAGE_MEDIA", "Active local radio before Quit", fixture, station=True)
     # Verify real native policy in the installed minified release service.
     pid = shell(f"pidof {PACKAGE}", check=False).strip().split()

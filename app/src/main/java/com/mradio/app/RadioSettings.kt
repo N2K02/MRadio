@@ -57,6 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import dev.n2k02.updater.hasPendingUpdate
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02DashboardToggle
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -194,51 +202,27 @@ internal fun RadioSettings(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (current == SettingsDestination.MAIN) {
-                            ListItem(
-                                headlineContent = { Text("Playback & audio") },
-                                supportingContent = { Text("Auto-play, listening habits and volume") },
-                                leadingContent = { Icon(Icons.Rounded.VolumeUp, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.PLAYBACK) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Radio alarm") },
-                                supportingContent = { Text("Wake up to a station, once or on repeat") },
-                                leadingContent = { Icon(Icons.Rounded.Alarm, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.ALARM) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Listening statistics") },
-                                supportingContent = { Text("Time listened and estimated Wi-Fi / mobile streaming") },
-                                leadingContent = { Icon(Icons.Rounded.BarChart, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.STATISTICS) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Custom stations") },
-                                supportingContent = { Text("Add and edit your own station stream URLs") },
-                                leadingContent = { Icon(Icons.Rounded.AddCircleOutline, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.CUSTOM_STATIONS) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Backup & restore") },
-                                supportingContent = { Text("Export or restore favorites, custom stations, and preferences") },
-                                leadingContent = { Icon(Icons.Rounded.Save, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.BACKUP) },
-                            )
+                            DashboardSettingLink("Playback & audio", "Auto-play, listening habits and volume", Icons.Rounded.VolumeUp,
+                                onOpen = { onPageChange(SettingsDestination.PLAYBACK) })
+                            DashboardSettingLink("Radio alarm", "Wake up to a station, once or on repeat", Icons.Rounded.Alarm,
+                                onOpen = { onPageChange(SettingsDestination.ALARM) })
+                            DashboardSettingLink("Listening statistics", "Time listened and estimated Wi-Fi / mobile streaming", Icons.Rounded.BarChart,
+                                onOpen = { onPageChange(SettingsDestination.STATISTICS) })
+                            DashboardSettingLink("Custom stations", "Add and edit your own station stream URLs", Icons.Rounded.AddCircleOutline,
+                                onOpen = { onPageChange(SettingsDestination.CUSTOM_STATIONS) })
+                            DashboardSettingLink("Backup & restore", "Export or restore favorites, custom stations, and preferences", Icons.Rounded.Save,
+                                onOpen = { onPageChange(SettingsDestination.BACKUP) })
                             HorizontalDivider()
-                            
-                            ListItem(
-                                headlineContent = { Text("About & updates") },
-                                supportingContent = { Text(if (updateAvailable) "A new update is available" else "App version and update checks") },
-                                leadingContent = { Icon(Icons.Rounded.Info, null) },
-                                trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.UPDATES) },
-                            )
+                            DashboardSettingLink("About & updates",
+                                if (updateAvailable) "A new update is available" else "App version and update checks",
+                                Icons.Rounded.Info, onOpen = { onPageChange(SettingsDestination.UPDATES) },
+                                trailing = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) })
                         } else if (current == SettingsDestination.PLAYBACK) {
                             ListItem(
                                 headlineContent = { Text("Auto-play on phone") },
                                 supportingContent = { Text(if (habitsEnabled) "Play your usual or last station when opening the app" else "Play the last station when opening the app") },
                                 trailingContent = {
-                                    Switch(checked = phoneAutoPlay, onCheckedChange = Library::setAutoPlayPhone)
+                                    N2K02DashboardToggle(checked = phoneAutoPlay, accessibilityLabel = "Auto-play on phone", onCheckedChange = Library::setAutoPlayPhone)
                                 },
                                 modifier = Modifier.clickable { Library.setAutoPlayPhone(!phoneAutoPlay) },
                             )
@@ -246,7 +230,7 @@ internal fun RadioSettings(
                                 headlineContent = { Text("Auto-play in Android Auto") },
                                 supportingContent = { Text(if (habitsEnabled) "Start your usual or last station when Android Auto asks for playback" else "Allow resuming the last station when Android Auto requests playback") },
                                 trailingContent = {
-                                    Switch(checked = carAutoPlay, onCheckedChange = Library::setAutoPlayAuto)
+                                    N2K02DashboardToggle(checked = carAutoPlay, accessibilityLabel = "Auto-play in Android Auto", onCheckedChange = Library::setAutoPlayAuto)
                                 },
                                 modifier = Modifier.clickable { Library.setAutoPlayAuto(!carAutoPlay) },
                             )
@@ -254,7 +238,7 @@ internal fun RadioSettings(
                                 headlineContent = { Text("Learn my listening habits") },
                                 supportingContent = { Text("Learns which station you play at each time of day and suggests it on Home. It stays on this phone, and turning it off clears it.") },
                                 trailingContent = {
-                                    Switch(checked = habitsEnabled, onCheckedChange = Library::setHabitsEnabled)
+                                    N2K02DashboardToggle(checked = habitsEnabled, accessibilityLabel = "Learn my listening habits", onCheckedChange = Library::setHabitsEnabled)
                                 },
                                 modifier = Modifier.clickable { Library.setHabitsEnabled(!habitsEnabled) },
                             )
@@ -263,8 +247,8 @@ internal fun RadioSettings(
                                 headlineContent = { Text("Normalize station volume") },
                                 supportingContent = { Text("Automatically balance quiet and loud radio streams") },
                                 trailingContent = {
-                                    Switch(
-                                        checked = soundSettings.normalizeVolume,
+                                    N2K02DashboardToggle(
+                                        checked = soundSettings.normalizeVolume, accessibilityLabel = "Normalize station volume",
                                         onCheckedChange = { enabled ->
                                             SoundFx.update { it.copy(normalizeVolume = enabled) }
                                         },
@@ -460,23 +444,16 @@ internal fun RadioSettings(
                             val hours = listeningStats.listeningMs / 3_600_000L
                             val minutes = (listeningStats.listeningMs / 60_000L) % 60L
                             fun usage(bytes: Long): String = String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
-                            ListItem(
-                                headlineContent = { Text("Listening time") },
-                                supportingContent = { Text("${hours}h ${minutes}m") },
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                headlineContent = { Text("Wi-Fi · estimated") },
-                                supportingContent = { Text(usage(listeningStats.wifiEstimatedBytes)) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Mobile data · estimated") },
-                                supportingContent = { Text(usage(listeningStats.mobileEstimatedBytes)) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Other or unidentified network · estimated") },
-                                supportingContent = { Text(usage(listeningStats.unknownNetworkEstimatedBytes)) },
-                            )
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                N2K02DashboardSectionHeader("Listening & data usage", Icons.Rounded.BarChart,
+                                    subtitle = "Active listening and estimated consumption")
+                                N2K02DashboardMetricGrid(listOf(
+                                    N2K02DashboardMetricItem("Listening time", "${hours}h ${minutes}m", Icons.Rounded.Alarm),
+                                    N2K02DashboardMetricItem("Wi-Fi · estimated", usage(listeningStats.wifiEstimatedBytes)),
+                                    N2K02DashboardMetricItem("Mobile data · estimated", usage(listeningStats.mobileEstimatedBytes)),
+                                    N2K02DashboardMetricItem("Other or unidentified network · estimated", usage(listeningStats.unknownNetworkEstimatedBytes)),
+                                ), compact = true)
+                            }
                             ListItem(
                                 headlineContent = { Text("How this is calculated") },
                                 supportingContent = {
@@ -566,4 +543,20 @@ internal fun RadioSettings(
                 dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
             )
         }
+}
+
+
+/** Shared visual section row with one host-owned navigation action. */
+@Composable
+private fun DashboardSettingLink(
+    title: String, subtitle: String, icon: ImageVector, onOpen: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    N2K02DashboardPanel(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(24.dp)).clickable(onClick = onOpen),
+        compact = true,
+    ) {
+        N2K02DashboardSectionHeader(title, icon, subtitle = subtitle, compact = true, trailingAction = trailing)
+    }
 }

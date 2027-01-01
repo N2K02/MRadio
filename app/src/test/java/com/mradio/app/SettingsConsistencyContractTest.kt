@@ -11,9 +11,9 @@ class SettingsConsistencyContractTest {
             .substringBefore("} else if (current == SettingsDestination.PLAYBACK)")
         // The shared header already names the page.
         assertFalse(menu.contains("Make listening your own"))
-        assertTrue(menu.contains("headlineContent = { Text(\"Playback & audio\") }"))
-        assertTrue(menu.contains("headlineContent = { Text(\"About & updates\") }"))
-        assertFalse(menu.contains("headlineContent = { Text(\"Logs\") }"))
-        assertTrue(menu.indexOf("HorizontalDivider()") < menu.indexOf("headlineContent = { Text(\"About & updates\") }"))
+        assertTrue(menu.contains("DashboardSettingLink(\"Playback & audio\""))
+        assertTrue(menu.contains("DashboardSettingLink(\"About & updates\""))
+        assertFalse(menu.contains("DashboardSettingLink(\"Logs\""))
+        assertTrue(menu.indexOf("HorizontalDivider()") < menu.indexOf("DashboardSettingLink(\"About & updates\""))
     }
 }

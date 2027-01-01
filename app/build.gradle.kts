@@ -84,11 +84,14 @@ android {
 val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
 val networkCoreChecksum = "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7"
 
+// Exact public experimental dashboard artifact independently verified before adoption.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+val themeChecksum = "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"
 dependencies {
     implementation("dev.n2k02:networkcore:$networkCoreVersion")
     // Off by default until the private package and CI read-only credentials are ready.
     implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf") // Live updater controller and UI
-    implementation("dev.n2k02:theme:0.1.21") // Live Material 3 Expressive theme
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } } // Live Material 3 Expressive theme
     // Material 3 Expressive (MaterialExpressiveTheme, expressive shapes/motion/components)
     implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
@@ -157,7 +160,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
             check(modules.isNotEmpty() && modules.all { it.version == expected }) {
                 "$name resolves Material 3 $modules, expected $expected (runtime ABI mismatch)"
             }
-            mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
+            mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf", "networkcore" to networkCoreVersion).forEach { (artifact, version) ->
                 val actual = resolved.filter { it.group == "dev.n2k02" && it.name == artifact }
                 check(actual.isNotEmpty() && actual.all { it.version == version }) {
                     "$name resolves dev.n2k02:$artifact $actual, expected $version"
@@ -272,4 +275,29 @@ androidComponents.onVariants { variant ->
         })
     }
     requireNotNull(variant.sources.jniLibs).addGeneratedSourceDirectory(task, BuildRustPcmTask::jniOutput)
+}
+
+// Verify the immutable dashboard AAR independently of platform transforms; the
+// existing resolved ABI guard checks this exact selected version on all four classpaths.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val dep = dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        val original = configurations.detachedConfiguration(dep).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        original.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n) }
+        }
+        val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(sha == themeChecksum) { "Dashboard Theme AAR checksum mismatch" }
+        for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
+            val resolved = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .mapNotNull { it.moduleVersion }.filter { it.group == "dev.n2k02" && it.name == "theme" }.map { it.version }.distinct()
+            check(resolved == listOf(themeVersion)) { "$name must resolve exact verified Theme version: $resolved" }
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }
