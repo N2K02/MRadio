@@ -32,16 +32,28 @@ class NetworkCoreApkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "valid.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
-                for abi in module.ABIS:
-                    apk.writestr(f"lib/{abi}/{module.LIB}", elf(abi))
+                for lib in module.LIBS:
+                    for abi in module.ABIS:
+                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
             module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "missing.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
-                apk.writestr(f"lib/x86_64/{module.LIB}", elf("x86_64"))
+                apk.writestr(f"lib/x86_64/{module.LIBS[0]}", elf("x86_64"))
             with self.assertRaises(ValueError):
+                module.verify_apk(apk_path)
+
+    def test_updater_pair_required_independently_of_arne(self):
+        with tempfile.TemporaryDirectory() as folder:
+            apk_path = pathlib.Path(folder) / "partial-updater.apk"
+            with zipfile.ZipFile(apk_path, "w") as apk:
+                for abi in module.ABIS:
+                    apk.writestr(f"lib/{abi}/{module.LIBS[0]}", elf(abi))
+                    if abi != "armeabi-v7a":
+                        apk.writestr(f"lib/{abi}/{module.LIBS[1]}", elf(abi))
+            with self.assertRaisesRegex(ValueError, "libn2k02_updater_metadata.so"):
                 module.verify_apk(apk_path)
 
     def test_reject_misaligned_and_truncated(self):
