@@ -1,6 +1,8 @@
 ## Experimental
 
-- Changed: Live playback start and long-pause reconnection decisions use the existing Rust engine, retaining the same playback policy.
+- Changed: Live radio buffering and start deadlines are evaluated by the existing Rust engine.
+- Changed: The decision to reconnect after a long pause uses Rust while preserving the 30-second threshold and transient interruption rules.
+- Added: Native and managed playback-policy parity tests cover synthetic timing and buffer conditions.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
