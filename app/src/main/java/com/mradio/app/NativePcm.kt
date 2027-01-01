@@ -22,6 +22,7 @@ internal object NativePcm {
                 kotlin.math.abs(target.getFloat(4)+0.25f*gain)<1e-6f
         }catch(_:LinkageError){false}catch(_:SecurityException){false}
     }
+    @JvmStatic external fun focusEvent(requested: Boolean, temporary: Boolean, clear: Boolean, tracked: Boolean): Int
     fun available():Boolean=ready
     fun process(input:ByteBuffer,out:ByteBuffer,count:Int,channels:Int,isFloat:Boolean,
                 enabled:Boolean,engine:SoundEngine,state:FloatArray):Boolean {

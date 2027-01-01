@@ -137,3 +137,10 @@ JNIEXPORT jintArray JNICALL Java_com_mradio_app_NativeStationIndex_filterNative(
     if(result&&used)(*env)->SetIntArrayRegion(env,result,0,used,out);
     return result;
 }
+
+extern int32_t radio_focus_event(uint8_t, uint8_t, uint8_t, uint8_t);
+JNIEXPORT jint JNICALL Java_com_mradio_app_NativePcm_focusEvent(
+    JNIEnv *env, jclass cls, jboolean requested, jboolean transient, jboolean clear, jboolean tracked) {
+    (void)env; (void)cls;
+    return radio_focus_event(requested, transient, clear, tracked);
+}

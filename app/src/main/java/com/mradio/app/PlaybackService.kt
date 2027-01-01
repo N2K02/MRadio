@@ -120,6 +120,7 @@ class PlaybackService : MediaLibraryService() {
     private val transferMeter = LiveTransferMeter(SystemClock::elapsedRealtime) {
         Log.i("ARNE-Radio", it.diagnostic())
     }
+    private var focusLostAt: Long? = null
     private var pausedAt: Long? = null
     private val listening = ListeningSessionTracker(SystemClock::elapsedRealtime) { durationMs, bitrate, transport ->
         Library.recordListening(durationMs, bitrate, transport)
@@ -313,8 +314,30 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
 
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                val action = try {
+                    if (NativePcm.available()) NativePcm.focusEvent(
+                        player.playWhenReady,
+                        playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
+                        playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                        focusLostAt != null,
+                    ) else 0
+                } catch (_: LinkageError) { 0 } catch (_: SecurityException) { 0 }
+                when (action) {
+                    1 -> focusLostAt = SystemClock.elapsedRealtime()
+                    2 -> Unit
+                    3 -> {
+                        pausedAt = focusLostAt
+                        focusLostAt = null
+                        rejoinLive()
+                    }
+                    else -> focusLostAt = null
+                }
+            }
+
             // The user paused: stop trying to reconnect.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) focusLostAt = null
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) cancelRetry()
                 if (playWhenReady) rejoinLive() else pausedAt = SystemClock.elapsedRealtime()
                 // Paused means awake: from here on it is an ordinary radio again.
@@ -483,7 +506,8 @@ class PlaybackService : MediaLibraryService() {
         val epoch = selectionEpoch
         // Not from inside the player's own callback.
         scope.launch {
-            if (selectionEpoch == epoch && player.playWhenReady) {
+            if (selectionEpoch == epoch && player.playWhenReady &&
+                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                 wasPlaying = false
                 play(station, url)
             }
@@ -676,6 +700,7 @@ class PlaybackService : MediaLibraryService() {
         if (!alarm) alarmSound.end()
         SoundFx.onNewStream()
         selectionEpoch++
+        focusLostAt = null
         alarmGuard?.cancel()
         pausedAt = null
         // Count the minutes so far for the station that is ending, not for the new one.

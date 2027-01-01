@@ -127,3 +127,26 @@ mod tests{
         assert_eq!(o,p);assert_eq!(a,b);assert_eq!(b[8],0.0);
     }
 }
+
+// Emit an action for Media3 suppression transitions. A pause, a route
+// restriction or a station change must never cause an unsolicited resume.
+#[no_mangle]
+pub extern "C" fn radio_focus_event(requested: u8, transient: u8, clear: u8, tracked: u8) -> i32 {
+    match (requested, transient, clear, tracked) {
+        (1, 1, 0, 0) => 1, // remember the first suppression timestamp
+        (1, 1, 0, 1) => 2, // retain it
+        (1, 0, 1, 1) => 3, // evaluate the existing live rejoin policy
+        _ => 0, // disarm
+    }
+}
+
+#[test]
+fn transient_focus_requires_uninterrupted_intent() {
+    assert_eq!(radio_focus_event(1, 1, 0, 0), 1);
+    assert_eq!(radio_focus_event(1, 1, 0, 1), 2);
+    assert_eq!(radio_focus_event(1, 0, 1, 1), 3);
+    assert_eq!(radio_focus_event(0, 0, 1, 1), 0);
+    assert_eq!(radio_focus_event(1, 0, 0, 1), 0);
+    assert_eq!(radio_focus_event(1, 0, 1, 0), 0);
+    assert_eq!(radio_focus_event(1, 1, 1, 1), 0);
+}
