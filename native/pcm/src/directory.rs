@@ -8,13 +8,17 @@ impl Reader<'_>{
     fn peek(&self)->Option<u16>{self.s.get(self.i).copied()}
     fn take(&mut self,c:u8)->bool{if self.peek()==Some(u16::from(c)){self.i+=1;true}else{false}}
     fn ws(&mut self){while matches!(self.peek(),Some(9|10|13|32)){self.i+=1;}}
-    fn string(&mut self)->Option<()>{
+    fn string(&mut self)->Option<()>{self.string_flags().map(|_|())}
+    // Validate and detect escapes in the same pass; spans are UTF-16 offsets.
+    fn string_flags(&mut self)->Option<bool>{
         if !self.take(b'"'){return None;}
+        let mut escaped=false;
         loop {
             match self.peek()? {
-                34=>{self.i+=1;return Some(());}
+                34=>{self.i+=1;return Some(escaped);}
                 0..=31=>return None,
                 92=>{
+                    escaped=true;
                     self.i+=1;
                     match self.peek()?{
                         34|47|92|98|102|110|114|116=>self.i+=1,
@@ -74,9 +78,9 @@ impl Reader<'_>{
         loop{
             self.ws();
             if object {
-                let a=self.i+1;self.string()?;let b=self.i-1;
+                let a=self.i+1;let escaped=self.string_flags()?;let b=self.i-1;
                 // Escaped keys and repeated keys receive platform parsing.
-                if used==keys.len()||self.s[a..b].contains(&92)||keys[..used].iter().any(|&(x,y)|self.s[x..y]==self.s[a..b]){return None;}
+                if used==keys.len()||escaped||keys[..used].iter().any(|&(x,y)|self.s[x..y]==self.s[a..b]){return None;}
                 keys[used]=(a,b);used+=1;
                 self.ws();if !self.take(b':'){return None;}
             }
@@ -135,22 +139,22 @@ fn projected(s:&[u16],out:&mut[i32])->Option<usize> {
             r.ws();let mut seen=[(0usize,0usize);64];let mut keys=0;let mut mask=0i32;
             if !r.take(b'}') {
                 loop {
-                    r.ws();let start=r.i;r.string()?;let end=r.i;
+                    r.ws();let start=r.i;let escaped_key=r.string_flags()?;let end=r.i;
                     let key=&s[start+1..end-1];
-                    if key.contains(&92)||keys==seen.len()||seen[..keys].iter().any(|&(a,b)|s[a..b]==*key){return None;}
+                    if escaped_key||keys==seen.len()||seen[..keys].iter().any(|&(a,b)|s[a..b]==*key){return None;}
                     seen[keys]=(start+1,end-1);keys+=1;
                     r.ws();if !r.take(b':'){return None;}r.ws();
                     // Preserve full Android/Maven JSON behavior for complex
                     // values; common station directory fields are scalar.
                     if matches!(r.peek(),Some(91|123)){return None;}
                     let value=r.i;
-                    r.value(1)?;
+                    let escaped_value=if r.peek()==Some(34){r.string_flags()?}else{r.value(1)?;false};
                     if let Some(field)=KEYS.iter().position(|name|field_name(key,name)) {
                         let at=1+field*2;
                         if field<8{
                             if s[value]!=34{return None;}
                             row[at]=value as i32;row[at+1]=r.i as i32;
-                            if s[value..r.i].contains(&92){mask|=1<<(10+field);}
+                            if escaped_value{mask|=1<<(10+field);}
                         }else{
                             row[at]=scalar_int(&s[value..r.i])?;
                         }
@@ -200,6 +204,21 @@ mod tests{
         assert_eq!(out[19],128);assert_eq!(out[20],0);
         for input in [r#"[{"name":"a","name":"b"}]"#, r#"[{"\u006eame":"a"}]"#, r#"[{"x":{}}]"#] {
             assert!(projected(&input.encode_utf16().collect::<Vec<_>>(),&mut out).is_none());
+        }
+    }
+    #[test]fn projection_escape_mask_from_single_pass(){
+        let input=r#"[{"name":"Café🧪","url":"https:\/\/example.test","tags":"a\\b","state":"\u0041","ignored":"\n"}]"#;
+        let units:Vec<_>=input.encode_utf16().collect();
+        let mut out=[0;PROJECTION_STRIDE];
+        assert_eq!(projected(&units,&mut out),Some(PROJECTION_STRIDE));
+        assert_eq!(out[0],(1<<1)|(1<<2)|(1<<5)|(1<<7)|(1<<12)|(1<<15)|(1<<17));
+        for field in [1,2,5,7]{
+            let at=1+field*2;
+            assert_eq!(units[out[at] as usize],34);
+            assert_eq!(units[out[at+1] as usize-1],34);
+        }
+        for bad in [r#"[{"name":"\u00zz"}]"#,r#"[{"name":"\q"}]"#,r#"[{"\u006eame":"a"}]"#]{
+            assert!(projected(&bad.encode_utf16().collect::<Vec<_>>(),&mut out).is_none());
         }
     }
     #[test]fn projection_integer_and_string_types(){
