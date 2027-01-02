@@ -136,20 +136,29 @@ fn projected(s:&[u16],out:&mut[i32])->Option<usize> {
             r.ws();let row=out.get_mut(count*PROJECTION_STRIDE..(count+1)*PROJECTION_STRIDE)?;
             if !r.take(b'{'){return None;}
             row.fill(0);
-            r.ws();let mut seen=[(0usize,0usize);64];let mut keys=0;let mut mask=0i32;
+            r.ws();let mut unknown=[(0usize,0usize);64];let mut unknown_count=0;let mut keys=0;let mut mask=0i32;
             if !r.take(b'}') {
                 loop {
                     r.ws();let start=r.i;let escaped_key=r.string_flags()?;let end=r.i;
                     let key=&s[start+1..end-1];
-                    if escaped_key||keys==seen.len()||seen[..keys].iter().any(|&(a,b)|s[a..b]==*key){return None;}
-                    seen[keys]=(start+1,end-1);keys+=1;
+                    if escaped_key||keys==64{return None;}
+                    let field=KEYS.iter().position(|name|field_name(key,name));
+                    // Recognized fields already have a presence bit. Compare
+                    // only unrecognized keys with other unrecognized keys.
+                    if let Some(index)=field {
+                        if mask&(1<<index)!=0{return None;}
+                    }else{
+                        if unknown[..unknown_count].iter().any(|&(a,b)|s[a..b]==*key){return None;}
+                        unknown[unknown_count]=(start+1,end-1);unknown_count+=1;
+                    }
+                    keys+=1;
                     r.ws();if !r.take(b':'){return None;}r.ws();
                     // Preserve full Android/Maven JSON behavior for complex
                     // values; common station directory fields are scalar.
                     if matches!(r.peek(),Some(91|123)){return None;}
                     let value=r.i;
                     let escaped_value=if r.peek()==Some(34){r.string_flags()?}else{r.value(1)?;false};
-                    if let Some(field)=KEYS.iter().position(|name|field_name(key,name)) {
+                    if let Some(field)=field {
                         let at=1+field*2;
                         if field<8{
                             if s[value]!=34{return None;}
@@ -194,6 +203,78 @@ mod tests{
         let o=run(s).unwrap();let units=s.encode_utf16().collect::<Vec<_>>();
         assert_eq!(o.len(),4);assert_eq!(String::from_utf16(&units[o[2] as usize..o[3] as usize]).unwrap(),"{}");
         assert_eq!(run(" [] "),Some(vec![]));
+    }
+    fn projected_reference(s:&[u16],out:&mut[i32])->Option<usize> {
+        let mut r=Reader{s,i:0};r.ws();if !r.take(b'['){return None;}
+        r.ws();let mut count=0;
+        if !r.take(b']') {
+            loop {
+                r.ws();let row=out.get_mut(count*PROJECTION_STRIDE..(count+1)*PROJECTION_STRIDE)?;
+                if !r.take(b'{'){return None;}
+                row.fill(0);
+                r.ws();let mut seen=[(0usize,0usize);64];let mut keys=0;let mut mask=0i32;
+                if !r.take(b'}') {
+                    loop {
+                        r.ws();let start=r.i;let escaped_key=r.string_flags()?;let end=r.i;
+                        let key=&s[start+1..end-1];
+                        if escaped_key||keys==seen.len()||seen[..keys].iter().any(|&(a,b)|s[a..b]==*key){return None;}
+                        seen[keys]=(start+1,end-1);keys+=1;
+                        r.ws();if !r.take(b':'){return None;}r.ws();
+                        // Preserve full Android/Maven JSON behavior for complex
+                        // values; common station directory fields are scalar.
+                        if matches!(r.peek(),Some(91|123)){return None;}
+                        let value=r.i;
+                        let escaped_value=if r.peek()==Some(34){r.string_flags()?}else{r.value(1)?;false};
+                        if let Some(field)=KEYS.iter().position(|name|field_name(key,name)) {
+                            let at=1+field*2;
+                            if field<8{
+                                if s[value]!=34{return None;}
+                                row[at]=value as i32;row[at+1]=r.i as i32;
+                                if escaped_value{mask|=1<<(10+field);}
+                            }else{
+                                row[at]=scalar_int(&s[value..r.i])?;
+                            }
+                            mask|=1<<field;
+                        }
+                        r.ws();if r.take(b'}'){break;}if !r.take(b','){return None;}
+                    }
+                }
+                row[0]=mask;count+=1;r.ws();
+                if r.take(b']'){break;}if !r.take(b','){return None;}
+            }
+        }
+        r.ws();if r.i!=s.len(){return None;}Some(count*PROJECTION_STRIDE)
+    }
+        #[test]fn projected_known_mask_matches_original_duplicate_scan(){
+        for count in 0..=65 {
+            let mut entries=Vec::new();
+            for i in 0..count {
+                entries.push(if i<10{
+                    let name=core::str::from_utf8(KEYS[i]).unwrap();
+                    if i<8{format!("\"{name}\":\"station {i}\"")}else{format!("\"{name}\":{i}")}
+                }else{format!("\"unknown_{i}\":null")});
+            }
+            for variant in 0..4{
+                let mut fields=entries.clone();
+                if variant==1{fields.reverse();}
+                if variant==2&&!fields.is_empty(){fields.push(fields[0].clone());}
+                if variant==3&&fields.len()>10{fields.push(fields[10].clone());}
+                let input=format!("[{{{}}}]",fields.join(","));
+                let units:Vec<_>=input.encode_utf16().collect();
+                let mut expected=[-1;PROJECTION_STRIDE];let mut actual=expected;
+                let want=projected_reference(&units,&mut expected);
+                let got=projected(&units,&mut actual);
+                assert_eq!(got,want,"{input}");
+                if got.is_some(){assert_eq!(actual,expected);}
+            }
+        }
+        for input in [r#"[{"name":"a","name":"b"}]"#,r#"[{"x":0,"name":"a","x":1}]"#,r#"[{"\u006eame":"a"}]"#,r#"[{"name":"a"},{"name":"b"}]"#] {
+            let units:Vec<_>=input.encode_utf16().collect();
+            let mut expected=[-1;2*PROJECTION_STRIDE];let mut actual=expected;
+            let want=projected_reference(&units,&mut expected);
+            assert_eq!(projected(&units,&mut actual),want);
+            if want.is_some(){assert_eq!(actual,expected);}
+        }
     }
     #[test]fn projection_preserves_requested_scalar_fields() {
         let s:Vec<_>=r#"[{"ignored":"mass","name":"Café","bitrate":128,"x":null},{}]"#.encode_utf16().collect();
