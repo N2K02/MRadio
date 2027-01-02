@@ -4,7 +4,7 @@
 
 - Improved: Rust station-directory projection uses its known-field bitmask to detect repeated fields, avoiding redundant key comparisons while keeping unknown-field validation.
 
-- Improved: Latest verified manual-only updater and full Rust NetworkCore preserve live radio buffering and recovery, without obsolete updater JNI.
+- Improved: Latest verified manual-only updater and full Rust measurement-ledger NetworkCore preserve live radio buffering and recovery, without obsolete updater JNI.
 
 - Improved: Rust audio gain selects the PCM format once per block, preserving bit-exact output and bypass behavior.
 
