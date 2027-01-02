@@ -1,5 +1,7 @@
 ## Experimental
 
+- Improved: Rust station-tag filtering rejects mismatched prefixes before scanning trailing whitespace, with exhaustive trimmed-tag parity tests.
+
 - Improved: Rust station-directory projection uses its known-field bitmask to detect repeated fields, avoiding redundant key comparisons while keeping unknown-field validation.
 
 - Improved: Latest verified manual-only updater and full Rust NetworkCore preserve live radio buffering and recovery, without obsolete updater JNI.

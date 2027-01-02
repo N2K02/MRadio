@@ -6,11 +6,16 @@ fn supported(c:u16)->bool{matches!(c,9..=13|32..=126)}
 fn ws(c:u16)->bool{matches!(c,9..=13|32)}
 fn fold(c:u16)->u16{if (65..=90).contains(&c){c+32}else{c}}
 fn tag_matches(tags:&[u16],genre:&[u16])->bool{
+    // Tags are trimmed, so a nonempty genre with whitespace at either edge
+    // cannot match. Empty genres still match empty or all-whitespace tags.
+    if genre.first().is_some_and(|&c|ws(c))||genre.last().is_some_and(|&c|ws(c)){return false;}
     tags.split(|&c|c==44).any(|p|{
         let start=p.iter().position(|&c|!ws(c)).unwrap_or(p.len());
-        let end=p.iter().rposition(|&c|!ws(c)).map_or(start,|i|i+1);
-        let s=&p[start..end];
-        s.len()==genre.len()&&s.iter().zip(genre).all(|(&a,&b)|fold(a)==fold(b))
+        let remaining=&p[start..];
+        if remaining.len()<genre.len(){return false;}
+        let (prefix,suffix)=remaining.split_at(genre.len());
+        // Reject mismatching prefixes before walking trailing whitespace.
+        prefix.iter().zip(genre).all(|(&a,&b)|fold(a)==fold(b))&&suffix.iter().all(|&c|ws(c))
     })
 }
 fn filter(tags:&[u16],offsets:&[i32],exclude:&[i32],genre:&[u16],out:&mut[i32])->Option<usize>{
@@ -44,6 +49,32 @@ pub unsafe extern "C" fn mradio_station_filter(tags:*const u16,len:usize,offsets
 #[cfg(test)]
 mod tests{
  use super::*;
+ fn reference(tags:&[u16],genre:&[u16])->bool{
+    tags.split(|&c|c==44).any(|p|{
+        let start=p.iter().position(|&c|!ws(c)).unwrap_or(p.len());
+        let end=p.iter().rposition(|&c|!ws(c)).map_or(start,|i|i+1);
+        let s=&p[start..end];
+        s.len()==genre.len()&&s.iter().zip(genre).all(|(&a,&b)|fold(a)==fold(b))
+    })
+ }
+ #[test]fn prefix_matching_preserves_trimmed_tag_semantics(){
+    let alphabet=[9u16,32,44,65,97,66];
+    let genres=["","a","A","b","aB"," a","a "," ","a b",",","a,b","\t"];
+    for len in 0..=5 {
+        for mut value in 0..alphabet.len().pow(len as u32) {
+            let mut tags=vec![0u16;len];
+            for c in &mut tags {*c=alphabet[value%alphabet.len()];value/=alphabet.len();}
+            for g in genres {
+                let genre:Vec<u16>=g.encode_utf16().collect();
+                assert_eq!(tag_matches(&tags,&genre),reference(&tags,&genre),"{tags:?} {g:?}");
+            }
+        }
+    }
+    let mut long=vec![32u16;MAX_UNITS];
+    long[0]=66;
+    assert!(!tag_matches(&long,&[65]));
+    assert!(tag_matches(&long,&[66]));
+ }
  #[test]fn stable_tags_and_case(){
     let tags:Vec<u16>=" News, jazzJAZZblues".encode_utf16().collect();
     let offsets=[0,11,15,tags.len() as i32];
