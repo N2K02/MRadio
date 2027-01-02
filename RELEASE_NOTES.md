@@ -1,7 +1,8 @@
 ## Experimental
 
 - Improved: Rust listening recommendations reuse the three neighboring hour indices across stations.
-- Added: Exact prediction parity tests cover all hours, weekday/weekend profiles, eligibility and invalid input.
+- Improved: Station scoring preserves existing weekday/weekend weighting and tie ordering.
+- Added: Exact prediction parity tests cover all hours, eligibility and invalid input.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
