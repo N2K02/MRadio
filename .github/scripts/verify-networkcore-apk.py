@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
-"""Verify pinned ARNE and updater metadata JNI entry sets and 16 KB ELF alignment."""
-import hashlib
+"""Verify full NetworkCore JNI entry sets and obsolete updater JNI absence and 16 KB ELF alignment."""
 import struct
 import sys
 import zipfile
 
 ABIS = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
-LIBS = ("libn2k02_network_jni.so", "libn2k02_updater_metadata.so")
-# Exact staged signed-test AAR 11a68d0c2f74 (artifact 18412783461).
-UPDATER_DIGESTS = {
-    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
-    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
-    "x86": "46b53aeadc29e519a34fea9666380f80de8f61c376b1ef94f486fa66e057b554",
-    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
-}
+LIBS = ("libn2k02_network_jni.so",)
+OLD_METADATA = "libn2k02_updater_metadata.so"
+FULL_EXPORT = b"Java_dev_n2k02_networkcore_ArnePassiveNative_sampleNative\0"
+LIVE_EXPORT = b"Java_dev_n2k02_networkcore_RustCore_liveRecoveryNative\0"
 
 
 def verify_elf(data, abi):
@@ -49,6 +44,8 @@ def verify_elf(data, abi):
 
 def verify_apk(path):
     with zipfile.ZipFile(path) as apk:
+        if any(n.rsplit("/", 1)[-1] == OLD_METADATA for n in apk.namelist()):
+            raise ValueError("Obsolete updater metadata JNI packaged")
         for lib in LIBS:
             expected = {f"lib/{abi}/{lib}" for abi in ABIS}
             entries = [n for n in apk.namelist() if n.endswith(f"/{lib}")]
@@ -57,8 +54,8 @@ def verify_apk(path):
             for abi in ABIS:
                 data = apk.read(f"lib/{abi}/{lib}")
                 verify_elf(data, abi)
-                if lib == "libn2k02_updater_metadata.so" and hashlib.sha256(data).hexdigest() != UPDATER_DIGESTS[abi]:
-                    raise ValueError(f"{abi}: {lib} differs from reviewed AAR")
+                if FULL_EXPORT not in data or LIVE_EXPORT not in data:
+                    raise ValueError(f"{abi}: full NetworkCore native exports missing")
             print(f"{lib}: all four ABIs present and all ELFs are 16 KB aligned")
 
 

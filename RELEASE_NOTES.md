@@ -1,5 +1,7 @@
 ## Experimental
 
+- Improved: Latest verified manual-only updater and full Rust NetworkCore preserve live radio buffering and recovery, without obsolete updater JNI.
+
 - Improved: Rust audio gain selects the PCM format once per block, preserving bit-exact output and bypass behavior.
 
 - Improved: Rust validates station directory records and returns fixed scalar field offsets and integer values directly.

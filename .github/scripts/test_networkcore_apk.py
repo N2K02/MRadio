@@ -1,10 +1,8 @@
-import hashlib
 import importlib.util
 import pathlib
 import struct
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
 
 path = pathlib.Path(__file__).with_name("verify-networkcore-apk.py")
@@ -30,20 +28,13 @@ def elf(abi, alignment=16384):
 
 
 class NetworkCoreApkTest(unittest.TestCase):
-    def test_all_four_abies_and_alignment(self):
+    def test_all_four_abis_and_alignment(self):
         with tempfile.TemporaryDirectory() as folder:
             apk_path = pathlib.Path(folder) / "valid.apk"
             with zipfile.ZipFile(apk_path, "w") as apk:
-                for lib in module.LIBS:
-                    for abi in module.ABIS:
-                        apk.writestr(f"lib/{abi}/{lib}", elf(abi))
-            # Synthetic ELF fixture is not production JNI. Exact production pin
-            # stays fail-closed; use a fixture-only expected digest to test success.
-            with self.assertRaisesRegex(ValueError, "differs from reviewed AAR"):
-                module.verify_apk(apk_path)
-            fixture = {abi: hashlib.sha256(elf(abi)).hexdigest() for abi in module.ABIS}
-            with patch.dict(module.UPDATER_DIGESTS, fixture):
-                module.verify_apk(apk_path)
+                for abi in module.ABIS:
+                    apk.writestr(f"lib/{abi}/{module.LIBS[0]}", elf(abi) + module.FULL_EXPORT + module.LIVE_EXPORT)
+            module.verify_apk(apk_path)
 
     def test_reject_incomplete(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -53,16 +44,17 @@ class NetworkCoreApkTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.verify_apk(apk_path)
 
-    def test_updater_pair_required_independently_of_arne(self):
-        with tempfile.TemporaryDirectory() as folder:
-            apk_path = pathlib.Path(folder) / "partial-updater.apk"
-            with zipfile.ZipFile(apk_path, "w") as apk:
-                for abi in module.ABIS:
-                    apk.writestr(f"lib/{abi}/{module.LIBS[0]}", elf(abi))
-                    if abi != "armeabi-v7a":
-                        apk.writestr(f"lib/{abi}/{module.LIBS[1]}", elf(abi))
-            with self.assertRaisesRegex(ValueError, "libn2k02_updater_metadata.so"):
-                module.verify_apk(apk_path)
+    def test_reject_slim_engine_or_obsolete_metadata(self):
+        for old in (False, True):
+            with tempfile.TemporaryDirectory() as folder:
+                apk_path = pathlib.Path(folder) / "wrong.apk"
+                with zipfile.ZipFile(apk_path, "w") as apk:
+                    for abi in module.ABIS:
+                        apk.writestr(f"lib/{abi}/{module.LIBS[0]}", elf(abi) + (module.FULL_EXPORT + module.LIVE_EXPORT if old else b""))
+                    if old:
+                        apk.writestr(f"lib/x86_64/{module.OLD_METADATA}", elf("x86_64"))
+                with self.assertRaisesRegex(ValueError, "Obsolete updater metadata" if old else "full NetworkCore native exports"):
+                    module.verify_apk(apk_path)
 
     def test_reject_misaligned_and_truncated(self):
         for abi in module.ABIS:

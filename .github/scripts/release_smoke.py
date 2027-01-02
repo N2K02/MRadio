@@ -237,15 +237,14 @@ def check_dashboard_controls():
     # correctly skips a new request after the in-place update. Exercise the ordinary
     # visible manual check exactly once. Never trigger an APK download or install.
     tap("Check for updates")
-    pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
     active = False
-    for _ in range(25):
-        logs = adb("logcat", "-d", "--pid", pid[0], "-s", "N2K02Updater:I", check=False) if pid else ""
-        active = ("Rust metadata object scan active" in logs or "Rust metadata array scan active" in logs)
+    for _ in range(30):
+        labels = [n.get("text", "") for n in nodes()]
+        active = any(title in labels for title in ("You're up to date", "New update available"))
         if active:
             break
         time.sleep(2)
-    record(OUT, "updater-native-metadata", {"rust": active, "visible": screen_text()})
+    record(OUT, "manual_update_result", {"success": active, "visible": screen_text()})
     screenshot("dashboard-updates-after-manual-check")
     verify_update_hero_fixture()
     # Existing release smoke invokes this after explicitly selecting dark mode.
@@ -253,7 +252,7 @@ def check_dashboard_controls():
     assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), nodes())
     screenshot("dashboard-updates-neutral-dark")
     if not active:
-        raise AssertionError("Running release updater did not prove Rust metadata scan through manual Check for updates: " + screen_text())
+        raise AssertionError("Running release updater did not complete the manual Check for updates: " + screen_text())
     tap("Home")
 
 
