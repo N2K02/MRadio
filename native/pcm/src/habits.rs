@@ -10,14 +10,15 @@ fn valid(rows:&[f64],count:usize)->bool{
 fn predict(rows:&[f64],eligible:&[i32],hour:usize,weekend:bool)->Option<(i32,f64)>{
     if hour>=24||!valid(rows,eligible.len())||eligible.iter().any(|&x|x!=0&&x!=1){return None;}
     let own=if weekend{24}else{0};let other=24-own;
+    // Every station uses the same three civil-hour indices in the same order.
+    let hours=[((hour+23)%24,0.5),(hour,1.0),((hour+1)%24,0.5)];
     let mut best=-1;
     let mut best_score=0.0f64;
     let mut total=0.0f64;
     for (i,row) in rows.chunks_exact(SLOTS).enumerate(){
         if eligible[i]==0{continue;}
         let mut score=0.0f64;
-        for (offset,factor) in [(23,0.5),(0,1.0),(1,0.5)]{
-            let h=(hour+offset)%24;
+        for (h,factor) in hours{
             score+=factor*(row[own+h]+0.25*row[other+h]);
         }
         if !score.is_finite(){return None;}
@@ -90,6 +91,52 @@ pub unsafe extern "C" fn mradio_habit_learn(rows:*mut f64,count:usize,target:usi
 #[cfg(test)]
 mod tests{
     use super::*;
+    fn reference_predict(rows:&[f64],eligible:&[i32],hour:usize,weekend:bool)->Option<(i32,f64)>{
+    if hour>=24||!valid(rows,eligible.len())||eligible.iter().any(|&x|x!=0&&x!=1){return None;}
+    let own=if weekend{24}else{0};let other=24-own;
+    let mut best=-1;
+    let mut best_score=0.0f64;
+    let mut total=0.0f64;
+    for (i,row) in rows.chunks_exact(SLOTS).enumerate(){
+        if eligible[i]==0{continue;}
+        let mut score=0.0f64;
+        for (offset,factor) in [(23,0.5),(0,1.0),(1,0.5)]{
+            let h=(hour+offset)%24;
+            score+=factor*(row[own+h]+0.25*row[other+h]);
+        }
+        if !score.is_finite(){return None;}
+        if best<0||score>best_score{best=i as i32;best_score=score;}
+        total+=score;
+    }
+    if !total.is_finite(){return None;}
+    if best_score<MIN_MINUTES||total<=0.0{return Some((-1,0.0));}
+    let confidence=best_score/total;
+    if confidence>=MIN_CONFIDENCE{Some((best,confidence))}else{Some((-1,0.0))}
+}
+
+    #[test]fn shared_hour_indices_preserve_prediction_bits(){
+        let mut seed=23u64;
+        for count in [0,1,2,5,40,41] {
+            let rows:Vec<f64>=(0..count*SLOTS).map(|i|{
+                seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if i%7==0 {0.0}else{((seed>>32)%1000) as f64/13.0}
+            }).collect();
+            for mask in [0,1,2,3] {
+                let eligible:Vec<i32>=(0..count).map(|i|if mask==3 {1}else if mask==0{0}else{(i%2==mask-1) as i32}).collect();
+                for hour in 0..24 {
+                    for weekend in [false,true] {
+                        let actual=predict(&rows,&eligible,hour,weekend).map(|(i,v)|(i,v.to_bits()));
+                        let expected=reference_predict(&rows,&eligible,hour,weekend).map(|(i,v)|(i,v.to_bits()));
+                        assert_eq!(actual,expected);
+                    }
+                }
+            }
+        }
+        let mut rows=[0.0;SLOTS*2];rows[SLOTS-1]=f64::NAN;
+        assert_eq!(predict(&rows,&[0,1],23,false),None);
+        assert_eq!(predict(&[0.0;SLOTS],&[2],0,false),None);
+        assert_eq!(predict(&[0.0;SLOTS],&[1],24,false),None);
+    }
     #[test]fn score_tie_weekend_and_invalid(){
         let mut rows=[0.0;SLOTS*2];rows[0]=25.0;rows[SLOTS]=25.0;
         assert_eq!(predict(&rows,&[1,1],0,false),Some((0,0.5)));

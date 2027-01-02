@@ -1,16 +1,7 @@
 ## Experimental
 
-- Improved: Rust station-tag filtering rejects mismatched prefixes before scanning trailing whitespace, with exhaustive trimmed-tag parity tests.
-
-- Improved: Rust station-directory projection uses its known-field bitmask to detect repeated fields, avoiding redundant key comparisons while keeping unknown-field validation.
-
-- Improved: Latest verified manual-only updater and full Rust measurement-ledger NetworkCore preserve live radio buffering and recovery, without obsolete updater JNI.
-
-- Improved: Rust audio gain selects the PCM format once per block, preserving bit-exact output and bypass behavior.
-
-- Improved: Rust validates station directory records and returns fixed scalar field offsets and integer values directly.
-- Changed: Station selection no longer reconstructs and reparses JSON objects on the supported native path.
-- Added: Regression tests for escaped text, missing fields, integer limits and noncanonical fallback.
+- Improved: Rust listening recommendations reuse the three neighboring hour indices across stations.
+- Added: Exact prediction parity tests cover all hours, weekday/weekend profiles, eligibility and invalid input.
 
 ## Stable
 - Improved: Live radio reconnection and native audio processing.
