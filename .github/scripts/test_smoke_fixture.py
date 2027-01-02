@@ -3,7 +3,11 @@ import io
 import unittest
 import time
 import wave
-from smoke_fixture import AudioFixture, STATION_ID, STATION_NAME, backup, fixture_metadata_selected, range_bounds, tone_wav
+from smoke_fixture import (
+    AudioFixture, STATION_ID, STATION_NAME, backup, fixture_metadata_selected, range_bounds, tone_wav,
+    INVALID_PLAYLIST_NAME, VALID_PLAYLIST_NAME, PARTIAL_NAME, FIRST_NAME, SECOND_NAME, DUPLICATE_NAME,
+    FIRST_URL, SECOND_URL, playlist_fixtures, assert_playlist_snapshot,
+)
 
 
 class AudioFixtureTest(unittest.TestCase):
@@ -21,6 +25,51 @@ class AudioFixtureTest(unittest.TestCase):
         self.assertEqual(data["stations"][0]["id"], STATION_ID)
         self.assertEqual(data["stations"][0]["name"], STATION_NAME)
         self.assertEqual(data["stations"][0]["streams"], ["http://10.0.2.2:43210/tone.wav"])
+
+    def test_playlist_fixtures_include_late_failure_and_nonalphabetical_duplicate_batch(self):
+        fixtures = playlist_fixtures()
+        bad = fixtures[INVALID_PLAYLIST_NAME].splitlines()
+        self.assertEqual(bad[0], "#EXTM3U")
+        self.assertIn(PARTIAL_NAME, bad[1])
+        self.assertTrue(bad[2].startswith("https://radio.example.invalid/"))
+        self.assertTrue(bad[-1].startswith("file:///"))
+        good = fixtures[VALID_PLAYLIST_NAME].splitlines()
+        self.assertEqual(good.count(FIRST_URL), 2)
+        self.assertEqual(good.count(SECOND_URL), 1)
+        self.assertIn(FIRST_NAME, good[1])
+        self.assertIn(DUPLICATE_NAME, good[3])
+        self.assertIn(SECOND_NAME, good[5])
+        self.assertGreater(FIRST_NAME, SECOND_NAME)  # exact insertion order, not alphabetically sorted
+
+    def test_backup_snapshot_checks_atomicity_ids_duplicates_and_order(self):
+        import copy
+        data = backup(43210)
+        self.assertEqual(assert_playlist_snapshot(data, 43210, False)["favorites"], [STATION_ID])
+        added = [{"id": "custom:ci-first", "name": FIRST_NAME, "streams": [FIRST_URL]},
+                 {"id": "custom:ci-second", "name": SECOND_NAME, "streams": [SECOND_URL]}]
+        data["stations"].extend(added)
+        data["favorites"].extend(s["id"] for s in added)
+        self.assertEqual(assert_playlist_snapshot(data, 43210, True)["favorites"],
+                         [STATION_ID, "custom:ci-first", "custom:ci-second"])
+        with self.assertRaises(AssertionError):
+            assert_playlist_snapshot(data, 43210, False)
+        wrong = copy.deepcopy(data)
+        wrong["stations"][1], wrong["stations"][2] = wrong["stations"][2], wrong["stations"][1]
+        with self.assertRaises(AssertionError):
+            assert_playlist_snapshot(wrong, 43210, True)
+        wrong = copy.deepcopy(data)
+        wrong["favorites"].pop()
+        with self.assertRaises(AssertionError):
+            assert_playlist_snapshot(wrong, 43210, True)
+        wrong = copy.deepcopy(data)
+        wrong["stations"][2]["id"] = wrong["stations"][1]["id"]
+        with self.assertRaises(AssertionError):
+            assert_playlist_snapshot(wrong, 43210, True)
+        wrong = copy.deepcopy(data)
+        wrong["stations"].append({"id": "custom:partial", "name": PARTIAL_NAME,
+                                  "streams": ["https://radio.example.invalid/partial"]})
+        with self.assertRaises(AssertionError):
+            assert_playlist_snapshot(wrong, 43210, True)
 
     def test_metadata_must_name_current_station(self):
         self.assertTrue(fixture_metadata_selected("metadata: size=5, description=CI test tone"))

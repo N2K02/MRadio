@@ -95,6 +95,11 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.BorderStroke
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardStatusChip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -643,7 +648,8 @@ fun MRadioScreen(
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             onClick = { if (current != null) playerOpen = true },
                         ) {
                             Column(Modifier.padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -665,22 +671,34 @@ fun MRadioScreen(
                                         Text(shown?.name ?: "Choose a station",
                                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (current != null) {
-                                                PlaybackStatusDot(playing = player.isPlaying, failed = player.failed)
-                                                Spacer(Modifier.width(7.dp))
+                                        if (current != null) {
+                                            N2K02DashboardStatusChip(
+                                                text = if (player.isPlaying && !player.failed && !player.buffering) "Live"
+                                                    else statusText(current, player, currentBroken),
+                                                tone = when {
+                                                    player.failed -> N2K02DashboardTone.ERROR
+                                                    player.buffering || player.preparing -> N2K02DashboardTone.WARN
+                                                    player.isPlaying -> N2K02DashboardTone.GOOD
+                                                    else -> N2K02DashboardTone.NEUTRAL
+                                                },
+                                                compact = true,
+                                            )
+                                            if (player.isPlaying && !player.failed && !player.buffering) {
+                                                player.title?.takeIf { it.isNotBlank() && it != current.name }?.let {
+                                                    Text(it, style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
                                             }
+                                        } else {
                                             Text(
                                                 when {
-                                                    current != null -> statusText(current, player, currentBroken)
                                                     offer?.usual == true -> "You often play this around now"
                                                     offer != null -> "Tap play to continue"
                                                     else -> "Select a radio below"
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -735,7 +753,7 @@ fun MRadioScreen(
 
                 if (homeTab == RadioDestination.SEARCH) item(key = "station-controls") {
                     Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                        TextField(
+                        OutlinedTextField(
                                 value = query,
                                 onValueChange = { query = it },
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -747,7 +765,12 @@ fun MRadioScreen(
                                     }
                                 },
                                 singleLine = true,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(26.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                ),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
                             )
@@ -1352,14 +1375,14 @@ internal fun StationBadge(station: Station, spinning: Boolean, size: Int = 52) {
     }
     Box(
         Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp))
-            .background(Color.White),
+            .background(if (logo == null) scheme.secondaryContainer else Color.White),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             initials(station.name),
             style = if (size >= 100) MaterialTheme.typography.displayMedium
                 else MaterialTheme.typography.titleMedium,
-            color = Color(0xFF235A91),
+            color = if (logo == null) scheme.onSecondaryContainer else Color(0xFF235A91),
             fontWeight = FontWeight.Bold,
         )
         logo?.let { url ->
@@ -1382,9 +1405,9 @@ internal fun PlaybackStatusDot(playing: Boolean, failed: Boolean) {
         else -> "Paused"
     }
     val color = when {
-        failed -> Color(0xFFEF5350)
-        playing -> Color(0xFF4CAF50)
-        else -> Color(0xFFFFA726)
+        failed -> N2K02DashboardTone.ERROR.uiAccent
+        playing -> N2K02DashboardTone.GOOD.uiAccent
+        else -> N2K02DashboardTone.WARN.uiAccent
     }
     // Only animate during active playback, and honor Android's reduced-motion setting.
     val animationsEnabled = android.provider.Settings.Global.getFloat(
@@ -1459,8 +1482,8 @@ private fun NowPlayingBar(
         border = androidx.compose.foundation.BorderStroke(
             1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
         ),
-        shadowElevation = 8.dp,
-        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        tonalElevation = 0.dp,
         onClick = onOpen,
         modifier = Modifier
             .fillMaxWidth()
@@ -1659,6 +1682,7 @@ private fun FullPlayer(
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
             ) {
                 Box(

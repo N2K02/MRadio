@@ -13,3 +13,6 @@ captures/
 *.jks
 *.p12
 keys.tar
+
+# Native Cargo builds
+/native/**/target/

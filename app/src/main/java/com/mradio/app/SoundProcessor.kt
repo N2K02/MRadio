@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 @OptIn(UnstableApi::class)
 class SoundProcessor : BaseAudioProcessor() {
     private val pcm = PcmNormalizer()
+    private var nativeLogged=false
     private var lastStreamGeneration = SoundFx.streamGeneration
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -31,6 +32,10 @@ class SoundProcessor : BaseAudioProcessor() {
         val frameBytes = (if (isFloat) 4 else 2) * channels
         val out = replaceOutputBuffer(pcm.outputSize(inputBuffer.remaining(), frameBytes))
         pcm.process(inputBuffer, out, channels, isFloat, SoundFx.settings.value)
+        if (!nativeLogged && pcm.nativeProcessed) {
+            android.util.Log.i("MRADIO-PCM","RUST_PCM_PRODUCTION_BUFFER_OK")
+            nativeLogged=true
+        }
         out.flip()
     }
 

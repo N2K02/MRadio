@@ -11,9 +11,13 @@ class SettingsConsistencyContractTest {
             .substringBefore("} else if (current == SettingsDestination.PLAYBACK)")
         // The shared header already names the page.
         assertFalse(menu.contains("Make listening your own"))
-        assertTrue(menu.contains("headlineContent = { Text(\"Playback & audio\") }"))
-        assertTrue(menu.contains("headlineContent = { Text(\"About & updates\") }"))
-        assertFalse(menu.contains("headlineContent = { Text(\"Logs\") }"))
-        assertTrue(menu.indexOf("HorizontalDivider()") < menu.indexOf("headlineContent = { Text(\"About & updates\") }"))
+        assertTrue(menu.contains("N2K02SettingsRow(title = \"Playback & audio\""))
+        assertTrue(menu.contains("N2K02SettingsRow(title = \"About & updates\""))
+        assertFalse(menu.contains("N2K02SettingsRow(title = \"Logs\""))
+        assertTrue(menu.indexOf("N2K02SettingsGroup(title = \"Listening\")") < menu.indexOf("N2K02SettingsGroup(title = \"Library\")"))
+        assertTrue(menu.indexOf("N2K02SettingsDivider()") < menu.indexOf("N2K02SettingsGroup(title = \"App\")"))
+        assertTrue(menu.indexOf("N2K02SettingsGroup(title = \"App\")") < menu.indexOf("N2K02SettingsRow(title = \"About & updates\""))
+        assertTrue(menu.contains("N2K02UpdateBadge(updaterState)"))
+        assertTrue(menu.contains("onPageChange(SettingsDestination.UPDATES)"))
     }
 }

@@ -1,9 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.mradio.app
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.draw.clip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,12 +51,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import dev.n2k02.updater.hasPendingUpdate
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import dev.n2k02.theme.N2K02SettingsDivider
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Dedicated settings navigation, separate from playback state.
@@ -118,6 +135,8 @@ internal fun RadioSettings(
         }
     }
     var stationStatus by remember { mutableStateOf<String?>(null) }
+    var stationImporting by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
     val playlistExportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
@@ -133,22 +152,26 @@ internal fun RadioSettings(
     val playlistImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            stationStatus = runCatching {
-                val data = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = stream.read(buffer)
-                        if (count < 0) break
-                        require(output.size() + count <= 200_000) { "Playlist is too large" }
-                        output.write(buffer, 0, count)
+        if (uri != null && !stationImporting) {
+            stationImporting = true
+            stationStatus = "Importing stations…"
+            settingsScope.launch {
+                try {
+                    val imported = withContext(Dispatchers.IO) {
+                        val data = context.contentResolver.openInputStream(uri)?.use {
+                            BoundedRadioInput.readUtf8(it, BoundedRadioInput.LOCAL_PLAYLIST_BYTES)
+                        } ?: error("Could not read playlist")
+                        Library.importCustomPlaylist(data)
                     }
-                    output.toString(Charsets.UTF_8.name())
-                } ?: error("Could not read playlist")
-                val imported = Library.importCustomPlaylist(data)
-                "Imported $imported stations"
-            }.getOrElse { "Import failed: ${it.message}" }
+                    stationStatus = "Imported $imported stations"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    stationStatus = "Import failed: ${error.message ?: "Invalid playlist"}"
+                } finally {
+                    stationImporting = false
+                }
+            }
         }
     }
     var editingStation by remember { mutableStateOf<Station?>(null) }
@@ -180,89 +203,53 @@ internal fun RadioSettings(
                     Column(
                         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (current == SettingsDestination.MAIN) {
-                            ListItem(
-                                headlineContent = { Text("Playback & audio") },
-                                supportingContent = { Text("Auto-play, listening habits and volume") },
-                                leadingContent = { Icon(Icons.Rounded.VolumeUp, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.PLAYBACK) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Radio alarm") },
-                                supportingContent = { Text("Wake up to a station, once or on repeat") },
-                                leadingContent = { Icon(Icons.Rounded.Alarm, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.ALARM) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Listening statistics") },
-                                supportingContent = { Text("Time listened and estimated Wi-Fi / mobile streaming") },
-                                leadingContent = { Icon(Icons.Rounded.BarChart, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.STATISTICS) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Custom stations") },
-                                supportingContent = { Text("Add and edit your own station stream URLs") },
-                                leadingContent = { Icon(Icons.Rounded.AddCircleOutline, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.CUSTOM_STATIONS) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Backup & restore") },
-                                supportingContent = { Text("Export or restore favorites, custom stations, and preferences") },
-                                leadingContent = { Icon(Icons.Rounded.Save, null) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.BACKUP) },
-                            )
-                            HorizontalDivider()
-                            
-                            ListItem(
-                                headlineContent = { Text("About & updates") },
-                                supportingContent = { Text(if (updateAvailable) "A new update is available" else "App version and update checks") },
-                                leadingContent = { Icon(Icons.Rounded.Info, null) },
-                                trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) },
-                                modifier = Modifier.clickable { onPageChange(SettingsDestination.UPDATES) },
-                            )
+                            N2K02SettingsGroup(title = "Listening") {
+                                N2K02SettingsRow(title = "Playback & audio", subtitle = "Auto-play, listening habits and volume", icon = Icons.Rounded.VolumeUp,
+                                    onClick = { onPageChange(SettingsDestination.PLAYBACK) })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Radio alarm", subtitle = "Wake up to a station, once or on repeat", icon = Icons.Rounded.Alarm,
+                                    onClick = { onPageChange(SettingsDestination.ALARM) })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Listening statistics", subtitle = "Time listened and estimated Wi-Fi / mobile streaming", icon = Icons.Rounded.BarChart,
+                                    onClick = { onPageChange(SettingsDestination.STATISTICS) })
+                            }
+                            N2K02SettingsGroup(title = "Library") {
+                                N2K02SettingsRow(title = "Custom stations", subtitle = "Add and edit your own station stream URLs", icon = Icons.Rounded.AddCircleOutline,
+                                    onClick = { onPageChange(SettingsDestination.CUSTOM_STATIONS) })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Backup & restore", subtitle = "Export or restore favorites, custom stations, and preferences", icon = Icons.Rounded.Save,
+                                    onClick = { onPageChange(SettingsDestination.BACKUP) })
+                            }
+                            N2K02SettingsGroup(title = "App") {
+                                N2K02SettingsRow(title = "About & updates",
+                                    subtitle = if (updateAvailable) "A new update is available" else "App version and update checks",
+                                    icon = Icons.Rounded.Info, onClick = { onPageChange(SettingsDestination.UPDATES) },
+                                    trailing = { dev.n2k02.updater.N2K02UpdateBadge(updaterState) })
+                            }
                         } else if (current == SettingsDestination.PLAYBACK) {
-                            ListItem(
-                                headlineContent = { Text("Auto-play on phone") },
-                                supportingContent = { Text(if (habitsEnabled) "Play your usual or last station when opening the app" else "Play the last station when opening the app") },
-                                trailingContent = {
-                                    Switch(checked = phoneAutoPlay, onCheckedChange = Library::setAutoPlayPhone)
-                                },
-                                modifier = Modifier.clickable { Library.setAutoPlayPhone(!phoneAutoPlay) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Auto-play in Android Auto") },
-                                supportingContent = { Text(if (habitsEnabled) "Start your usual or last station when Android Auto asks for playback" else "Allow resuming the last station when Android Auto requests playback") },
-                                trailingContent = {
-                                    Switch(checked = carAutoPlay, onCheckedChange = Library::setAutoPlayAuto)
-                                },
-                                modifier = Modifier.clickable { Library.setAutoPlayAuto(!carAutoPlay) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Learn my listening habits") },
-                                supportingContent = { Text("Learns which station you play at each time of day and suggests it on Home. It stays on this phone, and turning it off clears it.") },
-                                trailingContent = {
-                                    Switch(checked = habitsEnabled, onCheckedChange = Library::setHabitsEnabled)
-                                },
-                                modifier = Modifier.clickable { Library.setHabitsEnabled(!habitsEnabled) },
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                headlineContent = { Text("Normalize station volume") },
-                                supportingContent = { Text("Automatically balance quiet and loud radio streams") },
-                                trailingContent = {
-                                    Switch(
-                                        checked = soundSettings.normalizeVolume,
-                                        onCheckedChange = { enabled ->
-                                            SoundFx.update { it.copy(normalizeVolume = enabled) }
-                                        },
-                                    )
-                                },
-                                modifier = Modifier.clickable {
-                                    SoundFx.update { it.copy(normalizeVolume = !it.normalizeVolume) }
-                                },
-                            )
+                            N2K02SettingsGroup(title = "Auto-play") {
+                                N2K02SettingsToggleRow(title = "Auto-play on phone",
+                                    subtitle = if (habitsEnabled) "Play your usual or last station when opening the app" else "Play the last station when opening the app",
+                                    checked = phoneAutoPlay, onCheckedChange = Library::setAutoPlayPhone)
+                                N2K02SettingsDivider()
+                                N2K02SettingsToggleRow(title = "Auto-play in Android Auto",
+                                    subtitle = if (habitsEnabled) "Start your usual or last station when Android Auto asks for playback" else "Allow resuming the last station when Android Auto requests playback",
+                                    checked = carAutoPlay, onCheckedChange = Library::setAutoPlayAuto)
+                                N2K02SettingsDivider()
+                                N2K02SettingsToggleRow(title = "Learn my listening habits",
+                                    subtitle = "Learns which station you play at each time of day and suggests it on Home. It stays on this phone, and turning it off clears it.",
+                                    checked = habitsEnabled, onCheckedChange = Library::setHabitsEnabled)
+                            }
+                            N2K02SettingsGroup(title = "Audio") {
+                                N2K02SettingsToggleRow(title = "Normalize station volume",
+                                    subtitle = "Automatically balance quiet and loud radio streams", icon = Icons.Rounded.VolumeUp,
+                                    checked = soundSettings.normalizeVolume, onCheckedChange = { enabled ->
+                                        SoundFx.update { it.copy(normalizeVolume = enabled) }
+                                    })
+                            }
                         } else if (current == SettingsDestination.ALARM) {
                             // Only saved playable stations survive a cold start or device reboot.
                             val available = (Library.myStations() + stationList)
@@ -271,7 +258,8 @@ internal fun RadioSettings(
                             val chosen = available.firstOrNull { it.id == alarmStationId }
                                 ?: available.firstOrNull { it.id == alarm?.stationId }
                                 ?: available.firstOrNull()
-                            ListItem(
+                            N2K02SettingsGroup(title = "Schedule") {
+                            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 headlineContent = { Text("Alarm station") },
                                 supportingContent = { Text(chosen?.name ?: "No stations available") },
                                 trailingContent = {
@@ -295,10 +283,11 @@ internal fun RadioSettings(
                                     }
                                 },
                             )
-                            ListItem(
+                            N2K02SettingsDivider()
+                            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 headlineContent = { Text("Repeat") },
                                 supportingContent = {
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.padding(top = 4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
@@ -313,7 +302,8 @@ internal fun RadioSettings(
                                 },
                             )
                             alarm?.let { next ->
-                                ListItem(
+                                N2K02SettingsDivider()
+                                ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                     headlineContent = { Text("Upcoming alarm") },
                                     supportingContent = {
                                         val time = java.text.DateFormat.getDateTimeInstance(
@@ -331,7 +321,8 @@ internal fun RadioSettings(
                                     },
                                 )
                             }
-                            ListItem(
+                            N2K02SettingsDivider()
+                            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 headlineContent = { Text(if (alarm == null) "Set alarm" else "Change alarm") },
                                 supportingContent = { Text("Choose a time. It rings at the next matching day.") },
                                 leadingContent = { Icon(Icons.Rounded.Alarm, null) },
@@ -359,132 +350,117 @@ internal fun RadioSettings(
                                     }
                                 },
                             )
-                            ListItem(
+                            }
+                            N2K02SettingsGroup {
+                            ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                 headlineContent = { Text("Good to know") },
                                 supportingContent = { Text("The alarm uses the phone's alarm volume, even when media is muted, and comes back after a restart. If the station isn't playing within 40 seconds, an alarm sound plays instead.") },
                             )
                             alarmError?.let { message ->
-                                ListItem(headlineContent = {
+                                ListItem(colors = ListItemDefaults.colors(containerColor = Color.Transparent),headlineContent = {
                                     Text(message, color = MaterialTheme.colorScheme.error)
                                 })
                             }
+                            }
                         } else if (current == SettingsDestination.CUSTOM_STATIONS) {
-                            ListItem(
-                                headlineContent = { Text("Add station") },
-                                supportingContent = { Text("Add an HTTP or HTTPS stream to your favorites") },
-                                leadingContent = { Icon(Icons.Rounded.AddCircleOutline, null) },
-                                modifier = Modifier.clickable { openStationEditor(null) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Import station playlist") },
-                                supportingContent = { Text("Add stations from an M3U or M3U8 file") },
-                                modifier = Modifier.clickable {
-                                    stationStatus = null
-                                    playlistImportLauncher.launch(
-                                        arrayOf("audio/x-mpegurl", "application/x-mpegurl", "text/plain", "application/octet-stream")
-                                    )
-                                },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Export station playlist") },
-                                supportingContent = { Text("Save your custom stations as an M3U playlist") },
-                                modifier = Modifier.clickable {
-                                    stationStatus = null
-                                    playlistExportLauncher.launch("mradio-custom-stations.m3u")
-                                },
-                            )
+                            N2K02SettingsGroup(title = "Manage stations") {
+                                N2K02SettingsRow(title = "Add station", subtitle = "Add an HTTP or HTTPS stream to your favorites",
+                                    icon = Icons.Rounded.AddCircleOutline, onClick = { openStationEditor(null) })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Import station playlist",
+                                    subtitle = if (stationImporting) "Importing stations…" else "Add stations from an M3U or M3U8 file",
+                                    icon = Icons.Rounded.Restore, enabled = !stationImporting, onClick = {
+                                        stationStatus = null
+                                        playlistImportLauncher.launch(
+                                            arrayOf("audio/x-mpegurl", "application/x-mpegurl", "text/plain", "application/octet-stream")
+                                        )
+                                    })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Export station playlist", subtitle = "Save your custom stations as an M3U playlist",
+                                    icon = Icons.Rounded.Save, onClick = {
+                                        stationStatus = null
+                                        playlistExportLauncher.launch("mradio-custom-stations.m3u")
+                                    })
+                            }
                             stationStatus?.let { status ->
-                                ListItem(
-                                    headlineContent = { Text(status) },
-                                    trailingContent = {
+                                N2K02SettingsGroup {
+                                    N2K02SettingsRow(title = status, trailing = {
                                         TextButton(onClick = { stationStatus = null }) { Text("Dismiss") }
-                                    },
-                                )
+                                    })
+                                }
                             }
                             val customs = stationList.filterNot { it.builtIn }
-                            if (customs.isEmpty()) {
-                                ListItem(headlineContent = { Text("No custom stations yet") })
-                            } else {
-                                customs.forEach { station ->
-                                    ListItem(
-                                        headlineContent = { Text(station.name) },
-                                        supportingContent = { Text(station.streams.firstOrNull().orEmpty(), maxLines = 1) },
-                                        modifier = Modifier.clickable { openStationEditor(station) },
-                                        trailingContent = {
-                                            IconButton(onClick = { deleteTarget = station }) {
-                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${station.name}")
-                                            }
-                                        },
-                                    )
+                            N2K02SettingsGroup(title = "Saved custom stations") {
+                                if (customs.isEmpty()) {
+                                    N2K02SettingsRow(title = "No custom stations yet")
+                                } else {
+                                    customs.forEachIndexed { index, station ->
+                                        if (index > 0) N2K02SettingsDivider()
+                                        ListItem(
+                                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                            headlineContent = { Text(station.name) },
+                                            supportingContent = { Text(station.streams.firstOrNull().orEmpty(), maxLines = 1) },
+                                            modifier = Modifier.clickable { openStationEditor(station) },
+                                            trailingContent = {
+                                                IconButton(onClick = { deleteTarget = station }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${station.name}")
+                                                }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         } else if (current == SettingsDestination.BACKUP) {
-                            ListItem(
-                                headlineContent = { Text("Export backup") },
-                                supportingContent = { Text("Save favorites, pinned stations, custom stations, and playback preferences to a JSON file") },
-                                leadingContent = { Icon(Icons.Rounded.Save, null) },
-                                modifier = Modifier.clickable {
-                                    backupStatus = null
-                                    exportLauncher.launch("mradio-backup.json")
-                                },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Restore backup") },
-                                supportingContent = { Text("Replaces your current favorites and saved preferences. Export a copy first.") },
-                                leadingContent = { Icon(Icons.Rounded.Restore, null) },
-                                modifier = Modifier.clickable {
-                                    backupStatus = null
-                                    importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                                },
-                            )
+                            N2K02SettingsGroup(title = "Backup file") {
+                                N2K02SettingsRow(title = "Export backup",
+                                    subtitle = "Save favorites, pinned stations, custom stations, and playback preferences to a JSON file",
+                                    icon = Icons.Rounded.Save, onClick = {
+                                        backupStatus = null
+                                        exportLauncher.launch("mradio-backup.json")
+                                    })
+                                N2K02SettingsDivider()
+                                N2K02SettingsRow(title = "Restore backup",
+                                    subtitle = "Replaces your current favorites and saved preferences. Export a copy first.",
+                                    icon = Icons.Rounded.Restore, onClick = {
+                                        backupStatus = null
+                                        importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                    })
+                            }
                             backupStatus?.let { message ->
-                                ListItem(
-                                    headlineContent = { Text(message) },
-                                    trailingContent = {
+                                N2K02SettingsGroup {
+                                    N2K02SettingsRow(title = message, trailing = {
                                         TextButton(onClick = { backupStatus = null }) { Text("Dismiss") }
-                                    },
-                                )
+                                    })
+                                }
                             }
                         } else if (current == SettingsDestination.STATISTICS) {
                             val hours = listeningStats.listeningMs / 3_600_000L
                             val minutes = (listeningStats.listeningMs / 60_000L) % 60L
                             fun usage(bytes: Long): String = String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
-                            ListItem(
-                                headlineContent = { Text("Listening time") },
-                                supportingContent = { Text("${hours}h ${minutes}m") },
-                            )
-                            HorizontalDivider()
-                            ListItem(
-                                headlineContent = { Text("Wi-Fi · estimated") },
-                                supportingContent = { Text(usage(listeningStats.wifiEstimatedBytes)) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Mobile data · estimated") },
-                                supportingContent = { Text(usage(listeningStats.mobileEstimatedBytes)) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("Other or unidentified network · estimated") },
-                                supportingContent = { Text(usage(listeningStats.unknownNetworkEstimatedBytes)) },
-                            )
-                            ListItem(
-                                headlineContent = { Text("How this is calculated") },
-                                supportingContent = {
-                                    Text("Listening time counts active playback only. Network use is estimated from the reported stream bitrate, not measured bytes. When the station does not report a bitrate, its consumption is excluded. Buffering, artwork, searches, and HTTP overhead are not counted.")
-                                },
-                            )
-                            if (listeningStats.unestimatedMs > 0L) {
-                                ListItem(
-                                    headlineContent = { Text("Playback with unknown bitrate") },
-                                    supportingContent = { Text("${listeningStats.unestimatedMs / 60_000L} minutes not included in data estimates") },
-                                )
+                            N2K02DashboardPanel(Modifier.fillMaxWidth()) {
+                                N2K02DashboardSectionHeader("Listening & data usage", Icons.Rounded.BarChart,
+                                    subtitle = "Active listening and estimated consumption")
+                                N2K02DashboardMetricGrid(listOf(
+                                    N2K02DashboardMetricItem("Listening time", "${hours}h ${minutes}m", Icons.Rounded.Alarm),
+                                    N2K02DashboardMetricItem("Wi-Fi · estimated", usage(listeningStats.wifiEstimatedBytes)),
+                                    N2K02DashboardMetricItem("Mobile data · estimated", usage(listeningStats.mobileEstimatedBytes)),
+                                    N2K02DashboardMetricItem("Other or unidentified network · estimated", usage(listeningStats.unknownNetworkEstimatedBytes)),
+                                ), compact = true)
                             }
-                            ListItem(
-                                headlineContent = { Text("Reset listening statistics") },
-                                supportingContent = { Text("Clear stored time and usage estimates") },
-                                trailingContent = {
+                            N2K02SettingsGroup(title = "Estimates") {
+                                N2K02SettingsRow(title = "How this is calculated", subtitle =
+                                    "Listening time counts active playback only. Network use is estimated from the reported stream bitrate, not measured bytes. When the station does not report a bitrate, its consumption is excluded. Buffering, artwork, searches, and HTTP overhead are not counted.")
+                                if (listeningStats.unestimatedMs > 0L) {
+                                    N2K02SettingsDivider()
+                                    N2K02SettingsRow(title = "Playback with unknown bitrate",
+                                        subtitle = "${listeningStats.unestimatedMs / 60_000L} minutes not included in data estimates")
+                                }
+                            }
+                            N2K02SettingsGroup {
+                                N2K02SettingsRow(title = "Reset listening statistics", subtitle = "Clear stored time and usage estimates", trailing = {
                                     TextButton(onClick = Library::clearListeningStats) { Text("Reset") }
-                                },
-                            )
+                                })
+                            }
                         } else {
                             dev.n2k02.updater.N2K02UpdateScreen(
                                 controller = LiveUpdater.controller,

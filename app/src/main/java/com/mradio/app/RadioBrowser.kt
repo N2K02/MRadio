@@ -2,7 +2,6 @@ package com.mradio.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -56,8 +55,10 @@ object RadioBrowser {
         val filter = if (country != null) "&countrycode=$country" else ""
         val a = runCatching { get("/json/stations/search?name=$q$filter&order=clickcount&reverse=true&limit=20") }.getOrNull()
             ?: return null
-        return (0 until a.length()).map { a.getJSONObject(it) }
-            .firstOrNull { normalizeName(it.optString("name")) == key }
+        // Preserve the managed legacy error behavior by visiting every record.
+        var found: JSONObject? = null
+        for (o in a.objects()) if (found == null && normalizeName(o.optString("name")) == key) found = o
+        return found
     }
 
     suspend fun byUuid(uuid: String): Station? =
@@ -92,7 +93,7 @@ object RadioBrowser {
         return emptyList()
     }
 
-    private suspend fun stations(path: String): List<Station> = parse(get(path))
+    private suspend fun stations(path: String): List<Station> = parse(get(path, stationFieldsOnly = true))
 
     private class Raw(
         val uuid: String,
@@ -110,24 +111,23 @@ object RadioBrowser {
      * Those are merged into one station whose streams are ordered best first:
      * last check OK, then higher bitrate, then HTTPS.
      */
-    private fun parse(a: JSONArray): List<Station> {
-        val raws = (0 until a.length()).mapNotNull { i ->
-            val o = a.getJSONObject(i)
-            val url = o.optString("url_resolved").ifBlank { o.optString("url") }.trim()
-            val name = o.optString("name").trim()
+    internal fun parse(a: DirectoryRecords): List<Station> {
+        val raws = a.stationRows().mapNotNull { o ->
+            val url = o.text(3).ifBlank { o.text(2) }.trim()
+            val name = o.text(1).trim()
             if (url.isEmpty() || name.isEmpty() || !url.startsWith("http")) return@mapNotNull null
             if (hidden.any { normalizeName(name).contains(it) }) return@mapNotNull null
-            val score = (if (o.optInt("lastcheckok") == 1) 1000 else 0) +
-                o.optInt("bitrate").coerceIn(0, 320) +
+            val score = (if (o.number(8) == 1) 1000 else 0) +
+                o.number(9).coerceIn(0, 320) +
                 (if (url.startsWith("https")) 40 else 0)
             Raw(
-                uuid = o.optString("stationuuid"),
+                uuid = o.text(0),
                 name = name,
                 url = url,
-                favicon = o.optString("favicon").trim(),
-                tags = o.optString("tags"),
-                country = o.optString("countrycode"),
-                state = o.optString("state"),
+                favicon = o.text(4).trim(),
+                tags = o.text(5),
+                country = o.text(6),
+                state = o.text(7),
                 score = score,
             )
         }
@@ -146,11 +146,11 @@ object RadioBrowser {
         }
     }
 
-    private suspend fun get(path: String): JSONArray = withContext(Dispatchers.IO) {
+    private suspend fun get(path: String, stationFieldsOnly: Boolean = false): DirectoryRecords = withContext(Dispatchers.IO) {
         var last: Exception? = null
         for (host in servers()) {
             try {
-                return@withContext JSONArray(fetch("https://$host$path"))
+                return@withContext DirectoryRecords.parse(fetch("https://$host$path"), stationFieldsOnly = stationFieldsOnly)
             } catch (e: Exception) {
                 last = e
             }
@@ -162,8 +162,8 @@ object RadioBrowser {
     private fun servers(): List<String> {
         hosts?.let { return it }
         val found = runCatching {
-            val a = JSONArray(fetch("https://all.api.radio-browser.info/json/servers"))
-            (0 until a.length()).map { a.getJSONObject(it).optString("name") }
+            val a = DirectoryRecords.parse(fetch("https://all.api.radio-browser.info/json/servers"))
+            a.objects().map { it.optString("name") }.toList()
                 .filter { it.isNotBlank() }.distinct().shuffled()
         }.getOrDefault(emptyList())
         return (found + fallbackHosts).distinct().also { hosts = it }
@@ -176,7 +176,7 @@ object RadioBrowser {
             c.readTimeout = 10000
             c.setRequestProperty("User-Agent", USER_AGENT)
             if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} from $url")
-            return c.inputStream.bufferedReader().use { it.readText() }
+            return c.inputStream.use { BoundedRadioInput.readUtf8(it, BoundedRadioInput.DIRECTORY_JSON_BYTES) }
         } finally {
             c.disconnect()
         }

@@ -9,13 +9,20 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
 from reliability import assert_quit, capture_layout, cold_start_baseline, record
+from neutral_palette import assert_neutral_dark, verify_palette_fixture
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
 
-from smoke_fixture import AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected
+from smoke_fixture import (
+    AudioFixture, BACKUP_NAME, STATION_NAME, backup, fixture_metadata_selected,
+    INVALID_PLAYLIST_NAME, VALID_PLAYLIST_NAME, PARTIAL_NAME, FIRST_NAME, SECOND_NAME,
+    DUPLICATE_NAME, playlist_fixtures, assert_playlist_snapshot,
+)
 
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
 OLD_APK, NEW_APK = sys.argv[2], sys.argv[3]
@@ -67,9 +74,18 @@ def nodes():
 
 
 def find(label):
-    matches = [n for n in nodes() if label in (n.get("text"), n.get("content-desc"))]
-    # The bottom bar and the header can share a word; the last match is the one in the bar.
-    return matches[-1] if matches else None
+    shown = nodes()
+    matches = [n for n in shown if label in (n.get("text"), n.get("content-desc"))]
+    # The bottom bar and the header can share a word; the last exact match is the one in the bar.
+    if matches:
+        return matches[-1]
+    # Shared grouped rows merge title/supporting text into a single accessible action.
+    # Accept an exact title at the start of the merged label, never an arbitrary substring.
+    merged = [n for n in shown if n.get("clickable") == "true" and n.get("enabled") == "true"
+              and any(any(value.startswith(label + separator) for separator in (", ", "\n", "; "))
+                      for child in n.iter("node")
+                      for value in (child.get("text", ""), child.get("content-desc", "")))]
+    return merged[0] if len(merged) == 1 else None
 
 
 def center(node):
@@ -176,6 +192,70 @@ def tap(label):
     time.sleep(2)
 
 
+def check_dashboard_controls():
+    """Exercise the shared compact switch and real statistics page in the R8 app."""
+    tap("Settings")
+    wait_for_text(["Listening", "Library", "App"], [], "Shared grouped Settings")
+    screenshot("dashboard-settings-grouped")
+    tap("Playback & audio")
+    wait_for("Normalize station volume", scroll=True)
+    def switch():
+        controls = [n for n in nodes() if n.get("checkable") == "true" and
+                    n.get("clickable") == "true" and any(
+                        "Normalize station volume" in (child.get("text", "") + " " + child.get("content-desc", ""))
+                        for child in n.iter("node"))]
+        if len(controls) > 1:
+            raise AssertionError("Grouped normalize switch has duplicate actionable controls")
+        return controls[0] if controls else None
+    initial = switch()
+    if initial is None:
+        raise AssertionError("Labelled compact normalize switch missing")
+    checked = initial.get("checked")
+    def toggle(expected):
+        node = switch()
+        if node is None: raise AssertionError("Compact switch disappeared")
+        shell(f"input tap {center(node)}")
+        for _ in range(8):
+            time.sleep(.6)
+            node = switch()
+            if node is not None and node.get("checked") == expected: return
+        raise AssertionError("Compact switch failed to change the existing setting")
+    toggle("false" if checked == "true" else "true")
+    toggle(checked)
+    screenshot("dashboard-normalize")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("Listening statistics")
+    wait_for_text(["Listening time", "Wi-Fi · estimated", "Mobile data · estimated"], [], "Real listening metric grid")
+    screenshot("dashboard-listening-metrics")
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    tap("About & updates")
+    wait_for_text(["Experimental updates"], [], "Real shared updater grouped route")
+    screenshot("dashboard-updates")
+    # The stable test app may have a recent last-check timestamp, so refreshIfDue
+    # correctly skips a new request after the in-place update. Exercise the ordinary
+    # visible manual check exactly once. Never trigger an APK download or install.
+    tap("Check for updates")
+    active = False
+    for _ in range(30):
+        labels = [n.get("text", "") for n in nodes()]
+        active = any(title in labels for title in ("You're up to date", "New update available"))
+        if active:
+            break
+        time.sleep(2)
+    record(OUT, "manual_update_result", {"success": active, "visible": screen_text()})
+    screenshot("dashboard-updates-after-manual-check")
+    verify_update_hero_fixture()
+    # Existing release smoke invokes this after explicitly selecting dark mode.
+    assert "Night mode: yes" in shell("cmd uimode night"), "Expected explicit dark-mode smoke"
+    assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), nodes())
+    screenshot("dashboard-updates-neutral-dark")
+    if not active:
+        raise AssertionError("Running release updater did not complete the manual Check for updates: " + screen_text())
+    tap("Home")
+
+
 def launch(settle=8):
     shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
     time.sleep(settle)
@@ -208,6 +288,121 @@ def import_fixture(fixture):
     wait_for(f"Play {STATION_NAME}", scroll=True)
 
 
+def import_playlist(filename):
+    """Use the same ordinary DocumentsUI OpenDocument route as Backup & restore."""
+    tap("Settings")
+    tap("Custom stations")
+    tap("Import station playlist")
+    if find(filename) is None:
+        tap("Show roots")
+        tap("Downloads")
+    tap(filename)
+
+
+def export_playlist_snapshot(fixture, imported, label):
+    """Read the app's ordinary exported backup, never inject or inspect preferences."""
+    # Only synthetic files in this disposable emulator's Downloads directory.
+    def exports():
+        paths = shell("ls -1 /sdcard/Download/mradio-backup*.json 2>/dev/null", check=False).splitlines()
+        return [p for p in paths if re.fullmatch(r"/sdcard/Download/mradio-backup(?: \(\d+\))?\.json", p)]
+    if exports():
+        raise AssertionError("Unexpected pre-existing export in the synthetic Downloads directory")
+    tap("Settings")
+    tap("Backup & restore")
+    tap("Export backup")
+    # Explicitly choose Downloads even if DocumentsUI remembers the previous picker root.
+    for _ in range(8):
+        if find("Show roots") is not None:
+            tap("Show roots")
+            tap("Downloads")
+            break
+        if find("Downloads") is not None:
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("Backup CreateDocument did not open Downloads")
+    for _ in range(8):
+        save = find("Save")
+        if save is None:
+            save = find("SAVE")
+        if save is not None and save.get("enabled") != "false":
+            shell(f"input tap {center(save)}")
+            time.sleep(2)
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit("Backup CreateDocument did not offer Save")
+    wait_for_text(["Backup exported successfully"], ["Export failed"], f"{label}: export backup")
+    written = exports()
+    if len(written) != 1:
+        raise AssertionError(f"Expected one new synthetic backup in Downloads, got {written}")
+    exported = shlex.quote(written[0])
+    payload = shell(f"cat {exported}")
+    snapshot = assert_playlist_snapshot(json.loads(payload), fixture.port, imported)
+    record(OUT, f"playlist-{label}", snapshot)
+    # Remove only the just-created synthetic export so the next Save cannot collide.
+    shell(f"rm -f {exported}")
+    print(f"ok: {label}: exact custom stations and favorite IDs/order in exported backup")
+
+
+def quit_and_reopen_for_playlist(step):
+    tap("Quit")
+    assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    # Android may retain a quiescent cached process after normal Quit.
+    # Only after the original full Quit assertion do a separate cold
+    # restart so persisted-record tests cannot pass using Library memory.
+    shell(f"am force-stop {PACKAGE}")
+    launch()
+    assert_healthy(step)
+    wait_for("Favourite Radios")
+    if app_sounds():
+        raise AssertionError("Playlist test must not start playback")
+
+
+def check_playlist_import(fixture):
+    """After the original playback/Quit scenario, exercise the actual release SAF importer."""
+    for filename, content in playlist_fixtures().items():
+        source = OUT / filename
+        source.write_text(content, encoding="utf-8")
+        destination = f"/sdcard/Download/{filename}"
+        shell("mkdir -p /sdcard/Download")
+        adb("push", str(source), destination)
+        shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://{destination}",
+              check=False)
+
+    mark = fixture.requests()
+    # The original active-playback Quit was already verified; reopening is intentional here.
+    launch()
+    assert_healthy("Explicit reopen for playlist import")
+    import_playlist(INVALID_PLAYLIST_NAME)
+    wait_for_text(["Import failed:", "Enter a valid HTTP or HTTPS stream URL"],
+                  [PARTIAL_NAME], "Reject playlist with invalid later URL")
+    screenshot("94-playlist-rejected")
+    quit_and_reopen_for_playlist("Reopen after invalid playlist")
+    export_playlist_snapshot(fixture, imported=False, label="invalid-reopened")
+
+    # Return from the Backup submenu to Settings before choosing the actual import route.
+    shell("input keyevent BACK")
+    time.sleep(1.5)
+    import_playlist(VALID_PLAYLIST_NAME)
+    wait_for_text(["Imported 2 stations"], [DUPLICATE_NAME, PARTIAL_NAME],
+                  "Valid playlist imports two distinct ordered stations")
+    if "RUST_PLAYLIST_PRODUCTION_SCAN_OK" not in adb("logcat", "-d", "-s", "MRadio-Rust", check=False):
+        raise AssertionError("Expected actual release native playlist scan marker")
+    wait_for(FIRST_NAME, scroll=True)
+    wait_for(SECOND_NAME, scroll=True)
+    screenshot("95-playlist-imported")
+    quit_and_reopen_for_playlist("Reopen after valid playlist")
+    export_playlist_snapshot(fixture, imported=True, label="valid-reopened")
+    if "RUST_STATION_RECORDS_REOPEN_OK" not in adb("logcat", "-d", "-s", "MRadio-Rust", check=False):
+        raise AssertionError("Expected persisted station JSON decoded by actual signed Rust record index")
+    if app_sounds() or fixture.requests() != mark:
+        raise AssertionError("Import/export/reopen unexpectedly started media playback")
+    tap("Quit")
+    assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    print("ok: late invalid playlist saved nothing; valid ordered/deduplicated stations persisted, then Quit")
+
+
 def save_diagnostics(name):
     # Only this throwaway emulator and synthetic station; no real device or user logs.
     pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
@@ -221,7 +416,102 @@ def save_diagnostics(name):
         (OUT / f"{name}-{title}.txt").write_text(data)
 
 
+def status_bar_contrast(raw, dark):
+    """Actual Android system clock contrast, allowing translucent gray glyphs."""
+    import struct
+    if len(raw) < 12:
+        raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
+        raise ValueError("unexpected raw screenshot layout")
+    # Android renders system glyphs with opacity; an accessible dark-gray
+    # clock is not supposed to be pure black. Measure relative luminance
+    # using WCAG contrast rather than requiring fixed RGB values.
+    def channel(value):
+        v = value / 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    lut = tuple(channel(i) for i in range(256))
+    def lum(offset):
+        r, g, b = raw[offset:offset+3]
+        if fmt == 5:  # BGRA_8888
+            r, b = b, r
+        return .2126 * lut[r] + .7152 * lut[g] + .0722 * lut[b]
+    levels = sorted(lum(header + (y * width + x) * 4)
+                    for y in range(height // 25) for x in range(width // 5))
+    background = levels[len(levels) // 2]
+    if dark:
+        marks = sum((v + .05) / (background + .05) >= 4.5 for v in levels)
+    else:
+        marks = sum((background + .05) / (v + .05) >= 4.5 for v in levels)
+    return (background <= .11 if dark else background >= .37) and marks >= max(25, width * height // 80000)
+
+
+
+def assert_status_bar_contrast(dark):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
+            return
+        time.sleep(1)
+    screenshot("status-contrast-failure-" + ("dark" if dark else "light"))
+    raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
+
+def text_contrast_in_bounds(raw, bounds):
+    """Measure readable text against the dominant actual row background."""
+    import struct
+    width, height, fmt = struct.unpack_from("<III", raw)
+    head = len(raw) - width * height * 4
+    assert fmt in (1, 2, 5) and head in (12, 16)
+    x1, y1, x2, y2 = bounds
+    assert 0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= .04045 else ((v+.055)/1.055)**2.4
+    lut = tuple(ch(i) for i in range(256))
+    def lum(x, y):
+        at = head + (y*width+x)*4
+        r,g,b=raw[at:at+3]
+        if fmt == 5: r,b=b,r
+        return .2126*lut[r]+.7152*lut[g]+.0722*lut[b]
+    levels = sorted(lum(x,y) for y in range(y1,y2) for x in range(x1,x2))
+    bg = levels[len(levels)//2]
+    readable = sum((max(v,bg)+.05)/(min(v,bg)+.05)>=4.5 for v in levels)
+    return readable >= max(25, len(levels)//100)
+
+
+def check_selected_station_contrast():
+    shown = nodes()
+    subtitles = [n for n in shown if n.get("text") == "synthetic test fixture"]
+    titles = [n for n in shown if n.get("text") == STATION_NAME]
+    assert len(subtitles) == 1 and len(titles) >= 2, "Expected actual selected favorite row and player"
+    title = max(titles, key=lambda n: int(re.findall(r"\d+",n.get("bounds"))[1]))
+    raw = adb("exec-out", "screencap", binary=True)
+    for label, node in (("title",title),("subtitle",subtitles[0])):
+        bounds = tuple(map(int,re.findall(r"\d+",node.get("bounds"))))
+        if not text_contrast_in_bounds(raw,bounds):
+            screenshot("selected-station-contrast-" + label)
+            raise AssertionError("Selected station " + label + " must meet 4.5:1 contrast")
+
+
+def verify_status_bar_fixture():
+    import struct
+    width, height = 300, 500
+    def fixture(bg, ink):
+        pixels = bytearray(bytes((bg,bg,bg,255)) * (width * height))
+        for y in range(3, 13):
+            for x in range(3, 23):
+                start = (y * width + x) * 4
+                pixels[start:start+4] = bytes((ink,ink,ink,255))
+        return struct.pack("<IIII", width, height, 1, 0) + pixels
+    assert status_bar_contrast(fixture(16, 245), True)
+    assert status_bar_contrast(fixture(249, 100), False)
+    assert not status_bar_contrast(fixture(249, 160), False)
+    assert not status_bar_contrast(fixture(16, 16), True)
+
+
 def run(fixture):
+    verify_status_bar_fixture()
     adb("wait-for-device")
     # A slow emulator can report its own launcher as not responding and cover the app with a dialog.
     # Faults of the tested app are read from the logs, so hiding dialogs hides none of them.
@@ -306,9 +596,16 @@ def run(fixture):
     assert_healthy("rotation")
     screenshot("90-landscape")
     shell("settings put system user_rotation 0")
+    shell("cmd uimode night no")
+    time.sleep(4)
+    assert_healthy("light theme")
+    assert_status_bar_contrast(False)
+    check_selected_station_contrast()
+    screenshot("90-light")
     shell("cmd uimode night yes")
     time.sleep(4)
     assert_healthy("dark theme")
+    assert_status_bar_contrast(True)
     screenshot("91-dark")
     shell("input keyevent HOME")
     time.sleep(2)
@@ -319,13 +616,26 @@ def run(fixture):
         time.sleep(4)
         tap("Home")
         capture_layout(adb, shell, PACKAGE, OUT, "92-dark-large-home", ["Home","Search","Settings","Quit"], ("Home", "mRadio"))
+        check_selected_station_contrast()
         tap("Settings")
         capture_layout(adb, shell, PACKAGE, OUT, "93-dark-large-settings", ["Home","Search","Settings","Quit"], ("Settings", "mRadio"))
+        verify_palette_fixture()
+        assert_neutral_dark(adb("exec-out", "screencap", binary=True))
+        tap("Radio alarm")
+        wait_for_text(["Alarm station", "Repeat"], [], "Large grouped alarm controls")
+        capture_layout(adb, shell, PACKAGE, OUT, "94-dark-large-alarm", ["Home","Search","Settings","Quit"], ("Radio alarm", "mRadio"))
         tap("Home")
     finally:
         shell("settings put system font_scale 1.0")
         time.sleep(3)
+    check_dashboard_controls()
     wait_for_sound("USAGE_MEDIA", "Active local radio before Quit", fixture, station=True)
+    # Verify real native policy in the installed minified release service.
+    pid = shell(f"pidof {PACKAGE}", check=False).strip().split()
+    arne_logs = adb("logcat", "-d", "--pid", pid[0], "-s", "ARNE-Radio:I", check=False) if pid else ""
+    record(OUT, "arne-live-policy", {"rust": "event=live_policy engine=RUST routing=system_default" in arne_logs})
+    if "event=live_policy engine=RUST routing=system_default" not in arne_logs:
+        raise AssertionError("Running release radio did not execute shared Rust live policy")
     samples = []
     for _ in range(6):
         samples.append({"elapsed_s": time.monotonic(), "audio_started": bool(app_sounds())})
@@ -335,6 +645,15 @@ def run(fixture):
         raise AssertionError("Radio was not continuously in Android's started-audio state")
     tap("Quit")
     assert_quit(shell, PACKAGE, ("PlaybackService",), extra=lambda: not app_sounds())
+    pcm_logs = adb("logcat", "-d", "-s", "MRADIO-PCM", check=False)
+    if "RUST_PCM_PRODUCTION_BUFFER_OK" not in pcm_logs:
+        raise AssertionError("Running minified fixture did not process actual PCM through Rust")
+    record(OUT,"rust-pcm",{"native":True})
+    habit_logs = adb("logcat", "-d", "-s", "MRADIO-HABITS", check=False)
+    for marker in ["RUST_LISTENING_MODEL_PARITY_OK", "RUST_LISTENING_MODEL_PRODUCTION_OK", "RUST_STATION_INDEX_PARITY_OK"]:
+        if marker not in habit_logs:
+            raise AssertionError("Missing verified Rust radio behavior: " + marker)
+    check_playlist_import(fixture)
     print("Release smoke test passed")
 
 

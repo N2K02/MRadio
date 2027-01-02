@@ -25,6 +25,13 @@ internal class ListeningHabits private constructor(
     /** Learns from [durationMs] of listening to [stationId] that ended at [now]. */
     fun learn(stationId: String, durationMs: Long, now: LocalDateTime) {
         if (durationMs <= 0L || durationMs > MAX_STEP_MS || stationId.isBlank()) return
+        val today=now.toLocalDate().toEpochDay()
+        if (learnNative(stationId,durationMs,today,slot(now))) return
+        learnReference(stationId,durationMs,now)
+    }
+
+    internal fun learnReference(stationId: String, durationMs: Long, now: LocalDateTime) {
+        if (durationMs <= 0L || durationMs > MAX_STEP_MS || stationId.isBlank()) return
         fade(now.toLocalDate().toEpochDay())
         val slots = weights.getOrPut(stationId) { DoubleArray(SLOTS) }
         slots[slot(now)] += durationMs / 60_000.0
@@ -34,8 +41,50 @@ internal class ListeningHabits private constructor(
         }
     }
 
+    private fun learnNative(stationId:String,duration:Long,today:Long,slot:Int):Boolean {
+        // Larger legacy models retain the exact managed path and its eviction.
+        if(weights.size>MAX_STATIONS)return false
+        val passed=if(day==NO_DAY)0L else today-day
+        val fade=passed>0
+        // Ordinary checkpoint updates only one row, not the whole model.
+        if(!fade&&(stationId in weights||weights.size<MAX_STATIONS)){
+            val row=weights[stationId]?.copyOf()?:DoubleArray(SLOTS)
+            val kept=NativeListeningModel.learn(row,1,0,slot,duration/60_000.0,1.0,false)?:return false
+            if(!kept.contentEquals(intArrayOf(0)))return false
+            weights[stationId]=row;day=today
+            return true
+        }
+        val ids=weights.keys.toMutableList()
+        if(stationId !in weights)ids.add(stationId)
+        val target=ids.indexOf(stationId)
+        val rows=DoubleArray(ids.size*SLOTS)
+        for((i,id) in ids.withIndex())weights[id]?.copyInto(rows,i*SLOTS)
+        val factor=if(fade)DAILY_FADE.pow(passed.toDouble()) else 1.0
+        val keep=NativeListeningModel.learn(rows,ids.size,target,slot,duration/60_000.0,factor,fade)?:return false
+        val result=LinkedHashMap<String,DoubleArray>(keep.size)
+        for(i in keep)result[ids[i]]=rows.copyOfRange(i*SLOTS,(i+1)*SLOTS)
+        weights.clear();weights.putAll(result);day=today
+        return true
+    }
+
     /** The usual station around [now] among [available], or null while there is no clear habit. */
     fun predict(now: LocalDateTime, available: Set<String>): Pick? {
+        if(weights.size in 1..MAX_STATIONS){
+            val ids=weights.keys.toList()
+            val rows=DoubleArray(ids.size*SLOTS)
+            val mask=IntArray(ids.size)
+            for((i,id) in ids.withIndex()){
+                weights.getValue(id).copyInto(rows,i*SLOTS)
+                mask[i]=if(id in available)1 else 0
+            }
+            NativeListeningModel.predict(rows,mask,now.hour,weekend(now))?.let {
+                return if(it.index<0)null else Pick(ids[it.index],it.confidence)
+            }
+        }
+        return predictReference(now,available)
+    }
+
+    internal fun predictReference(now:LocalDateTime,available:Set<String>):Pick? {
         val scores = weights.filterKeys { it in available }.mapValues { (_, slots) -> score(slots, now) }
         val best = scores.maxByOrNull { it.value } ?: return null
         val total = scores.values.sum()

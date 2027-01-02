@@ -4,15 +4,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.Inflater
 
 /**
  * Streema (streema.com): the directory behind the Simple Radio app. Its website reads
@@ -151,8 +148,7 @@ object Streema {
                     (path.endsWith(".m3u") && !path.endsWith(".m3u8")) || type == "audio/x-mpegurl" && !path.endsWith(".m3u8")
                 if (isPlaylist) {
                     if (depth > 0) return null
-                    val body = c.inputStream.bufferedReader().use { r -> r.readText().take(4000) }
-                    val inner = Regex("""https?://[^\s"'<>]+""").find(body)?.value ?: return null
+                    val inner = c.inputStream.use(BoundedRadioInput::playlistUrl) ?: return null
                     return check(inner, depth + 1)
                 }
                 if (type.startsWith("text/html")) return null
@@ -213,21 +209,8 @@ object Streema {
         }
     }
 
-    /** "eJzL…" -> "https://…": base64, then zlib. */
-    private fun decode(encoded: String): String? = runCatching {
-        if (encoded.isBlank()) return null
-        val inflater = Inflater()
-        inflater.setInput(Base64.getDecoder().decode(encoded))
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(1024)
-        while (!inflater.finished()) {
-            val n = inflater.inflate(buf)
-            if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-            out.write(buf, 0, n)
-        }
-        inflater.end()
-        out.toString("UTF-8").trim().takeIf { it.startsWith("http") }
-    }.getOrNull()
+    /** "eJzL…" -> "https://…": bounded base64 then platform-native zlib. */
+    private fun decode(encoded: String): String? = BoundedRadioInput.decodeStreamUrl(encoded)
 
     private fun JSONArray?.strings(): List<String> =
         if (this == null) emptyList() else (0 until length()).map { optString(it) }.filter { it.isNotBlank() }
@@ -242,7 +225,7 @@ object Streema {
             c.setRequestProperty("User-Agent", USER_AGENT)
             c.setRequestProperty("Accept", "application/json")
             if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} from Streema")
-            JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            JSONObject(c.inputStream.use { BoundedRadioInput.readUtf8(it, BoundedRadioInput.DIRECTORY_JSON_BYTES) })
         } finally {
             c.disconnect()
         }
